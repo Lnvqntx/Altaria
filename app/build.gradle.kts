@@ -44,8 +44,9 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.maxHeapSize = "2g"
+                it.maxParallelForks = 2
                 it.testLogging {
-                    events("standardOut", "passed", "failed")
+                    events("passed", "failed")
                     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
                 }
             }

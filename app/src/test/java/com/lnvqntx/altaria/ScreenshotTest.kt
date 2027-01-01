@@ -1,6 +1,5 @@
 package com.lnvqntx.altaria
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
@@ -83,6 +82,7 @@ class ScreenshotTest : PhoneTest() {
     fun landscape() {
         connect().setMediaItems(queue(), 3, 20_000)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.library().chooseTheme(AppTheme.Sky) }
             waitForDescription("Queue")
             compose.onAllNodesWithText("Drift").onLast().performClick()
             waitForDescription("Close full-screen player")
@@ -102,16 +102,13 @@ class ScreenshotTest : PhoneTest() {
     }
 
     private fun takeAll(theme: AppTheme) {
-        app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-            .edit().putString("theme", theme.name).commit()
-        println("DBG set " + theme + " file " + app.getSharedPreferences("settings", Context.MODE_PRIVATE).all + " " + app.dataDir)
         val player = connect()
         player.setMediaItems(queue(), 3, 83_000)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.library().chooseTheme(theme) }
             fun save(name: String) = scenario.save("${theme.name.lowercase()}-$name")
             waitForDescription("Queue")
             waitForText("Blue Hour")
-            scenario.onActivity { println("DBG act " + androidx.lifecycle.ViewModelProvider(it)[LibraryViewModel::class.java].theme + " " + it) }
             save("songs")
             compose.onNodeWithText("Search title or artist").performTextInput("zzz")
             waitForText("No songs match your search.")

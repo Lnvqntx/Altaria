@@ -1,6 +1,5 @@
 package com.lnvqntx.altaria
 
-import android.content.Context
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -156,11 +155,10 @@ class AppTest : PhoneTest() {
             compose.onNodeWithText("Shiny").performClick()
             compose.onNodeWithContentDescription("Back").performClick()
             waitForNoText("Song 1")
-            assertEquals(
-                "Shiny",
-                app.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("theme", null),
-            )
             compose.onNodeWithText("Song 2").assertIsDisplayed()
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { assertEquals(AppTheme.Shiny, it.library().theme) }
         }
     }
 }

@@ -114,7 +114,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         AppTheme.entries.find { it.name == settings.getString("theme", null) } ?: AppTheme.Sky,
     )
         private set
-    init { println("DBG vm " + theme + " " + settings.all + " " + application.dataDir) }
 
     val results: StateFlow<SongResults?> =
         combine(visibleSongs, queryFlow, sort) { songs, query, sort ->
@@ -175,7 +174,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun chooseTheme(newTheme: AppTheme) {
-        println("DBG choose " + newTheme + Throwable().stackTraceToString().take(3000))
         theme = newTheme
         settings.edit().putString("theme", newTheme.name).apply()
     }

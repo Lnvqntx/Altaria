@@ -17,6 +17,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.lifecycle.ViewModelProvider
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ApplicationProvider
@@ -106,6 +107,8 @@ abstract class PhoneTest {
 
     protected fun items(vararg ids: Long) =
         ids.map { Song(it, "Song $it", "Artist", 60_000, 0, "/music").toMediaItem() }
+
+    protected fun MainActivity.library() = ViewModelProvider(this)[LibraryViewModel::class.java]
 
     protected fun waitForText(text: String) = compose.waitUntil(10_000) {
         shadowOf(Looper.getMainLooper()).idle()

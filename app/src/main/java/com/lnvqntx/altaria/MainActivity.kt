@@ -75,7 +75,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         setContent {
             LaunchedEffect(library.theme) { applyToWindow(library.theme) }
-            println("DBG compose " + library.theme + " " + this)
             AltariaTheme(library.theme) {
                 HomeScreen()
             }
