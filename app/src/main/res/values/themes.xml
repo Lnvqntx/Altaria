@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="night_sky">#0B1630</color>
+    <color name="icon_sky">#4FA8E8</color>
+
+    <style name="Theme.Altaria" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night_sky</item>
+    </style>
+</resources>
