@@ -25,6 +25,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Duration
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -174,6 +175,22 @@ class AppTest {
         assertEquals(4, player.ids().toSet().size)
     }
 
+    @Test
+    fun playlistsKeepTheirOrderAndAreDeletedWhole() = runBlocking {
+        val dao = AltariaDatabase.get(app).library()
+        val id = dao.createPlaylist(Playlist(name = "Mix"))
+        for (song in listOf(1L, 2L, 3L, 2L)) dao.addToPlaylist(id, song)
+        assertEquals(listOf(1L, 2L, 3L), dao.playlistSongIds(id))
+
+        dao.reorderPlaylist(id, listOf(3, 1, 2))
+        dao.removeFromPlaylist(id, 1)
+        dao.addToPlaylist(id, 4)
+        assertEquals(listOf(3L, 2L, 4L), dao.playlistSongIds(id))
+
+        dao.deletePlaylist(id)
+        assertEquals(emptyList<Long>(), dao.playlistSongIds(id))
+    }
+
     private fun waitForText(text: String) = compose.waitUntil(10_000) {
         shadowOf(Looper.getMainLooper()).idle()
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -186,6 +203,8 @@ class AppTest {
 
     @Test
     fun searchLikePlaylistQueueAndFoldersWork() {
+        // Not through the name dialog: Compose tests never go idle with a text field in a dialog.
+        runBlocking { AltariaDatabase.get(app).library().createPlaylist(Playlist(name = "Mix")) }
         ActivityScenario.launch(MainActivity::class.java).use {
             waitForText("Song 1")
 
@@ -202,9 +221,8 @@ class AppTest {
 
             compose.onNodeWithContentDescription("More options for Song 2").performClick()
             compose.onNodeWithText("Add to playlist").performClick()
-            compose.onNodeWithText("New playlist").performClick()
-            compose.onNodeWithText("Playlist name").performTextInput("Mix")
-            compose.onNodeWithText("Save").performClick()
+            waitForText("Mix")
+            compose.onNodeWithText("Mix").performClick()
             compose.onNodeWithText("Playlists").performClick()
             waitForText("1 song")
             compose.onNodeWithText("Mix").performClick()
