@@ -120,6 +120,11 @@ abstract class PhoneTest {
         compose.onAllNodesWithContentDescription(text).fetchSemanticsNodes().size == 1
     }
 
+    protected fun waitForNoDescription(text: String) = compose.waitUntil(10_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.onAllNodesWithContentDescription(text).fetchSemanticsNodes().isEmpty()
+    }
+
     protected fun waitForNoText(text: String) = compose.waitUntil(10_000) {
         shadowOf(Looper.getMainLooper()).idle()
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()

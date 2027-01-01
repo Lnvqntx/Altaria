@@ -144,10 +144,11 @@ fun FullPlayer(
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { translationY = (1 - sheet.fraction) * size.height }
+            // Before the layer that moves, or the swipe would be measured against itself.
             .playerSheetDrag(sheet)
             // Keeps taps from reaching the list underneath.
-            .pointerInput(Unit) { detectTapGestures { } },
+            .pointerInput(Unit) { detectTapGestures { } }
+            .graphicsLayer { translationY = (1 - sheet.fraction) * size.height },
     ) {
         SkyBackground(
             tiles,

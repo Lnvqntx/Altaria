@@ -43,6 +43,3 @@ jobs:
         with:
           name: screenshots
           path: app/build/screenshots
-      - name: TEMPORARY print screenshots
-        if: always()
-        run: for f in app/build/screenshots/*.jpg; do echo "IMG $(basename $f)"; base64 -w 4000 $f; echo "END"; done

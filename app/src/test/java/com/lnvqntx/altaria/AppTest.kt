@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.media3.common.Player
 import androidx.test.core.app.ActivityScenario
 import kotlinx.coroutines.runBlocking
@@ -137,6 +139,14 @@ class AppTest : PhoneTest() {
             // Tapping the mini player opens the full-screen one, which hides the rest.
             compose.onNodeWithContentDescription("Previous").assertIsDisplayed()
             compose.onAllNodesWithText("Artist 2").onLast().performClick()
+            waitForDescription("Close full-screen player")
+            compose.onNodeWithText("Artist 2").performTouchInput {
+                swipe(center, center.copy(y = center.y + 500f))
+            }
+            waitForNoDescription("Close full-screen player")
+            compose.onAllNodesWithText("Artist 2").onLast().performTouchInput {
+                swipe(center, center.copy(y = center.y - 500f))
+            }
             waitForDescription("Close full-screen player")
             compose.onNodeWithContentDescription("Shuffle is off").performClick()
             waitForDescription("Shuffle is on")
