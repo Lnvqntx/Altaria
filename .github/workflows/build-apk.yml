@@ -25,3 +25,5 @@ jobs:
           name: altaria-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Run tests
+        run: ./gradlew testDebugUnitTest --stacktrace

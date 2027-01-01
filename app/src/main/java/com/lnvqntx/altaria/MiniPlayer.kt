@@ -3,13 +3,16 @@ package com.lnvqntx.altaria
 import android.text.format.DateUtils
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -22,28 +25,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
 
 @Composable
-fun MiniPlayer(state: PlayerState) {
+fun MiniPlayer(state: PlayerState, liked: Boolean, onLike: () -> Unit, onQueue: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(
             modifier = Modifier
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp),
         ) {
+            Text(
+                text = state.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = state.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                LikeButton(liked, onLike, Modifier.weight(1f))
+                ControlButton(
+                    R.drawable.ic_shuffle,
+                    if (state.shuffle) R.string.shuffle_on else R.string.shuffle_off,
+                    active = state.shuffle,
+                    onClick = state::toggleShuffle,
                 )
                 ControlButton(R.drawable.ic_previous, R.string.previous, onClick = state::previous)
                 if (state.showPlay) {
@@ -57,6 +68,24 @@ fun MiniPlayer(state: PlayerState) {
                     enabled = state.hasNext,
                     onClick = state::next,
                 )
+                when (state.repeatMode) {
+                    Player.REPEAT_MODE_ONE -> ControlButton(
+                        R.drawable.ic_repeat_one,
+                        R.string.repeat_one,
+                        active = true,
+                        onClick = state::cycleRepeat,
+                    )
+                    else -> {
+                        val all = state.repeatMode == Player.REPEAT_MODE_ALL
+                        ControlButton(
+                            R.drawable.ic_repeat,
+                            if (all) R.string.repeat_all else R.string.repeat_off,
+                            active = all,
+                            onClick = state::cycleRepeat,
+                        )
+                    }
+                }
+                ControlButton(R.drawable.ic_queue, R.string.queue, onClick = onQueue)
             }
             SeekBar(state)
         }
@@ -64,14 +93,28 @@ fun MiniPlayer(state: PlayerState) {
 }
 
 @Composable
-private fun ControlButton(
+private fun RowScope.ControlButton(
     @DrawableRes icon: Int,
     @StringRes label: Int,
     enabled: Boolean = true,
+    active: Boolean = false,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, enabled = enabled) {
-        Icon(painterResource(icon), contentDescription = stringResource(label))
+    val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    // Equal shares of the row, so all the buttons fit on narrow phones.
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .height(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painterResource(icon),
+            contentDescription = stringResource(label),
+            tint = if (enabled) color else color.copy(alpha = 0.38f),
+        )
     }
 }
 

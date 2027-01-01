@@ -1,37 +1,37 @@
 package com.lnvqntx.altaria
 
-import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,16 +48,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-private val AudioPermission =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
+private enum class Tab(@StringRes val label: Int, @DrawableRes val icon: Int) {
+    Songs(R.string.songs, R.drawable.ic_note),
+    Liked(R.string.liked, R.drawable.ic_favorite),
+    Playlists(R.string.playlists, R.drawable.ic_list),
+}
+
+/** Screens that cover the tabs until closed. */
+private enum class Overlay { Queue, Folders }
 
 class MainActivity : ComponentActivity() {
     private val library: LibraryViewModel by viewModels()
@@ -82,6 +85,8 @@ class MainActivity : ComponentActivity() {
             ),
         )
     }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     @Composable
     private fun HomeScreen() {
@@ -111,6 +116,15 @@ class MainActivity : ComponentActivity() {
         }
 
         val player = rememberPlayerState()
+        val likedIds = library.likedIds.collectAsStateWithLifecycle().value.orEmpty()
+
+        var tab by rememberSaveable { mutableStateOf(Tab.Songs) }
+        var playlistId by rememberSaveable { mutableStateOf<Long?>(null) }
+        var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
+        var addingToPlaylist by remember { mutableStateOf<Song?>(null) }
+
+        BackHandler(tab == Tab.Playlists && playlistId != null) { playlistId = null }
+        BackHandler(overlay != null) { overlay = null }
 
         Scaffold(
             modifier = Modifier
@@ -118,41 +132,133 @@ class MainActivity : ComponentActivity() {
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            topBar = {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .padding(16.dp),
-                )
-            },
             bottomBar = {
-                if (player?.songId != null) MiniPlayer(player)
+                Column {
+                    val songId = player?.songId
+                    if (player != null && songId != null) {
+                        MiniPlayer(
+                            state = player,
+                            liked = songId.toLongOrNull() in likedIds,
+                            onLike = { songId.toLongOrNull()?.let(library::toggleLike) },
+                            onQueue = {
+                                overlay = if (overlay == Overlay.Queue) null else Overlay.Queue
+                            },
+                        )
+                    }
+                    NavigationBar {
+                        Tab.entries.forEach { item ->
+                            NavigationBarItem(
+                                selected = item == tab,
+                                onClick = {
+                                    // Tapping the open tab again goes back to its first screen.
+                                    if (item == tab && overlay == null) playlistId = null
+                                    overlay = null
+                                    tab = item
+                                },
+                                icon = { AppIcon(item.icon, null) },
+                                label = { Text(stringResource(item.label)) },
+                            )
+                        }
+                    }
+                }
             },
         ) { padding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding),
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .imePadding(),
                 contentAlignment = Alignment.Center,
             ) {
-                val songs = library.songs
-                when {
-                    !granted -> PermissionMessage(
+                if (!granted) {
+                    PermissionMessage(
                         canAskAgain = canAskAgain,
                         onTryAgain = { askPermission.launch(AudioPermission) },
                         onOpenSettings = ::openAppSettings,
                     )
-                    songs == null -> Unit
-                    songs.isEmpty() -> Text(stringResource(R.string.no_songs))
-                    else -> SongList(
-                        songs = songs,
-                        currentId = player?.songId,
-                        onPlay = { index -> player?.play(songs, index) },
-                    )
+                    return@Box
+                }
+                val actions = SongActions(
+                    currentId = player?.songId,
+                    likedIds = likedIds,
+                    onPlay = { songs, index -> player?.play(songs, index) },
+                    onLike = { library.toggleLike(it.id) },
+                    onPlayNext = { song ->
+                        player?.let {
+                            it.playNext(song)
+                            toast(getString(R.string.added_next))
+                        }
+                    },
+                    onAddToQueue = { song ->
+                        player?.let {
+                            it.addToQueue(song)
+                            toast(getString(R.string.added_to_queue))
+                        }
+                    },
+                    onAddToPlaylist = { addingToPlaylist = it },
+                )
+                val openPlaylist = playlistId
+                // Keeps each screen's scroll position while another one is open.
+                val screens = rememberSaveableStateHolder()
+                when {
+                    overlay == Overlay.Queue -> QueueScreen(player, onBack = { overlay = null })
+                    overlay == Overlay.Folders -> FoldersScreen(library, onBack = { overlay = null })
+                    tab == Tab.Playlists && openPlaylist != null ->
+                        screens.SaveableStateProvider("playlist $openPlaylist") {
+                            PlaylistScreen(
+                                library,
+                                openPlaylist,
+                                actions,
+                                onBack = { playlistId = null },
+                            )
+                        }
+                    else -> screens.SaveableStateProvider(tab.name) {
+                        when (tab) {
+                            Tab.Songs -> SongsScreen(
+                                library,
+                                actions,
+                                onFolders = { overlay = Overlay.Folders },
+                            )
+                            Tab.Liked -> LikedScreen(library, actions)
+                            Tab.Playlists -> PlaylistsScreen(library, onOpen = { playlistId = it })
+                        }
+                    }
                 }
             }
+        }
+
+        addingToPlaylist?.let { song ->
+            AddToPlaylist(song, onDone = { addingToPlaylist = null })
+        }
+    }
+
+    @Composable
+    private fun AddToPlaylist(song: Song, onDone: () -> Unit) {
+        val playlists by library.playlists.collectAsStateWithLifecycle()
+        var naming by remember { mutableStateOf(false) }
+        fun added(name: String) = toast(getString(R.string.added_to_playlist, name))
+
+        if (naming) {
+            NameDialog(
+                title = stringResource(R.string.new_playlist),
+                onDismiss = onDone,
+                onSave = {
+                    library.createPlaylist(it, song)
+                    added(it)
+                },
+            )
+        } else {
+            ChoosePlaylistDialog(
+                playlists = playlists.orEmpty(),
+                onDismiss = onDone,
+                onChoose = {
+                    library.addToPlaylist(it.id, song)
+                    added(it.name)
+                    onDone()
+                },
+                onNew = { naming = true },
+            )
         }
     }
 }
@@ -172,54 +278,5 @@ private fun PermissionMessage(
         Button(onClick = if (canAskAgain) onTryAgain else onOpenSettings) {
             Text(stringResource(if (canAskAgain) R.string.try_again else R.string.open_settings))
         }
-    }
-}
-
-@Composable
-private fun SongList(songs: List<Song>, currentId: String?, onPlay: (Int) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
-            SongRow(
-                song = song,
-                isCurrent = song.id.toString() == currentId,
-                onClick = { onPlay(index) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SongRow(song: Song, isCurrent: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val faded = colors.onBackground.copy(alpha = 0.7f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (isCurrent) colors.primary else colors.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = song.artist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = faded,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            text = formatTime(song.durationMs),
-            style = MaterialTheme.typography.bodyMedium,
-            color = faded,
-        )
     }
 }
