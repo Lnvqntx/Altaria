@@ -1,0 +1,28 @@
+name: Audius live check
+on: [push]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          A=https://api.audius.co/v1; N=app_name=Altaria
+          g() { echo "=== $1"; curl -s -m 25 -o o.json -w '%{http_code} %{content_type} %{time_total}s\n' "$A$1" || true; }
+          slim='.data | length as $n | {n:$n, first:(.[0]|del(.track_segments,.download,.ddex_app,.cover_art_cids,.field_visibility))}'
+          set +e
+          g "/tracks/trending?limit=3&$N"; jq -c "$slim" o.json; T=$(jq -r '.data[0].id' o.json); U=$(jq -r '.data[0].user.id' o.json); L=$(jq -r '.data[0].permalink' o.json)
+          g "/tracks/trending?limit=100&$N"; jq -c '[.data[]|{s:.is_streamable,g:.is_stream_gated,a:.access.stream,d:.is_delete,v:.is_available,u:.is_unlisted,k:.allowed_api_keys}]|group_by(.)|map({x:.[0],n:length})' o.json
+          g "/tracks/trending?limit=25&offset=25&time=week&genre=Electronic&$N"; jq -c '[.data[].genre]|unique,length' o.json
+          g "/tracks/trending?limit=5&genre=Hip-Hop%2FRap&$N"; jq -c '[.data[].genre]' o.json
+          g "/tracks/trending?limit=5&offset=100&$N"; jq -c '.data|length' o.json
+          g "/tracks/search?query=rain&limit=50&offset=0&$N"; jq -c '[.data[]|{t:.title,s:.is_streamable,g:.is_stream_gated,a:.access.stream}]|length,.[0:5]' o.json
+          g "/tracks/search?query=rain&limit=50&includePurchaseable=true&$N"; jq -c '[.data[]|{s:.is_streamable,g:.is_stream_gated,a:.access.stream,c:.stream_conditions}]|group_by(.)|map({x:.[0],n:length})' o.json
+          g "/users/search?query=rain&limit=20&$N"; jq -c '.data|length,(.[0]|{id,name,handle,profile_picture,track_count,is_deactivated,is_available})' o.json
+          g "/users/$U?$N"; jq -c '.data|{id,name,handle,profile_picture,track_count}' o.json
+          g "/users/$U/tracks?limit=100&offset=0&$N"; jq -c '.data|length' o.json
+          g "/tracks?id=$T&id=zzzzz&$N"; jq -c '.data|length' o.json
+          g "/tracks/zzzzz?$N"; head -c 400 o.json; echo
+          echo "=== stream $T"; curl -s -m 30 -o /dev/null -D - -H 'Range: bytes=0-999' "$A/tracks/$T/stream?$N" | cut -c1-200 | head -20
+          echo "--follow"; curl -sL -m 30 -o s.mp3 -H 'Range: bytes=0-9999' -w '%{http_code} %{content_type} %{size_download}\n' "$A/tracks/$T/stream?$N"; file s.mp3
+          echo "=== page"; curl -s -o /dev/null -m 20 -w '%{http_code}\n' "https://audius.co$L"
