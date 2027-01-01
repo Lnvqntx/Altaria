@@ -110,6 +110,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         SongSort.entries.find { it.name == settings.getString("sort", null) } ?: SongSort.Title,
     )
 
+    var theme by mutableStateOf(
+        AppTheme.entries.find { it.name == settings.getString("theme", null) } ?: AppTheme.Sky,
+    )
+        private set
+
     val results: StateFlow<SongResults?> =
         combine(visibleSongs, queryFlow, sort) { songs, query, sort ->
             val text = query.trim()
@@ -166,6 +171,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun sortBy(newSort: SongSort) {
         sort.value = newSort
         settings.edit().putString("sort", newSort.name).apply()
+    }
+
+    fun chooseTheme(newTheme: AppTheme) {
+        theme = newTheme
+        settings.edit().putString("theme", newTheme.name).apply()
     }
 
     fun toggleLike(songId: Long) = edit { toggleLike(songId) }

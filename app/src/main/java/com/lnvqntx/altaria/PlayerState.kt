@@ -12,7 +12,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -31,6 +34,8 @@ class PlayerState(private val player: Player) {
     var songId by mutableStateOf<String?>(null)
         private set
     var title by mutableStateOf("")
+        private set
+    var artist by mutableStateOf("")
         private set
     var showPlay by mutableStateOf(true)
         private set
@@ -78,6 +83,7 @@ class PlayerState(private val player: Player) {
     private fun refresh() {
         songId = player.currentMediaItem?.mediaId
         title = player.mediaMetadata.title?.toString().orEmpty()
+        artist = player.mediaMetadata.artist?.toString().orEmpty()
         showPlay = Util.shouldShowPlayButton(player)
         isPlaying = player.isPlaying
         hasNext = player.hasNextMediaItem()
@@ -151,7 +157,10 @@ class PlayerState(private val player: Player) {
     }
 }
 
-/** Connects to the playback service while the app is visible. Null until connected. */
+/**
+ * Connects to the playback service while the app is visible. Null until first connected; after
+ * that the last state stays on screen while reconnecting, so the player does not flicker.
+ */
 @Composable
 fun rememberPlayerState(): PlayerState? {
     val context = LocalContext.current.applicationContext
@@ -161,12 +170,11 @@ fun rememberPlayerState(): PlayerState? {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener(
-            { controller = runCatching { future.get() }.getOrNull() },
+            { runCatching { future.get() }.onSuccess { controller = it } },
             MoreExecutors.directExecutor(),
         )
         onStopOrDispose {
             MediaController.releaseFuture(future)
-            controller = null
         }
     }
 
@@ -180,10 +188,13 @@ fun rememberPlayerState(): PlayerState? {
         state.refreshAll()
         onDispose { player.removeListener(listener) }
     }
-    LaunchedEffect(state, state.isPlaying) {
-        while (state.isPlaying) {
-            state.refreshPosition()
-            delay(500)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(state, state.isPlaying, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (state.isPlaying) {
+                state.refreshPosition()
+                delay(500)
+            }
         }
     }
     return state

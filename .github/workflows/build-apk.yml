@@ -38,3 +38,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run tests
         run: ./gradlew testDebugUnitTest --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: app/build/screenshots

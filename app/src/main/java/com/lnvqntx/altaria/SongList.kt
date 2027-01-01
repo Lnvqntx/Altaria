@@ -1,7 +1,11 @@
 package com.lnvqntx.altaria
 
+import android.text.format.DateUtils
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +13,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -29,6 +38,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -72,10 +83,13 @@ fun SongRow(
 ) {
     TwoLineRow(
         title = song.title,
-        subtitle = "${formatTime(song.durationMs)}  ${song.artist}",
+        subtitle = "${formatTime(song.durationMs)} · ${song.artist}",
         isCurrent = song.id.toString() == actions.currentId,
         onClick = onClick,
-        leading = dragHandle,
+        leading = {
+            dragHandle()
+            RowArt(song.id)
+        },
     ) {
         LikeButton(song.id in actions.likedIds, onClick = { actions.onLike(song) })
         OverflowMenu(song.title) { close ->
@@ -87,6 +101,17 @@ fun SongRow(
             }
         }
     }
+}
+
+/** A cover sized for the start of a row. */
+@Composable
+fun RowArt(songId: Long) {
+    SongArt(
+        songId,
+        Modifier
+            .padding(start = 8.dp)
+            .size(48.dp),
+    )
 }
 
 @Composable
@@ -102,15 +127,18 @@ fun TwoLineRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (isCurrent) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .heightIn(min = 64.dp),
+            .heightIn(min = 68.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading()
         Column(
             Modifier
                 .weight(1f)
-                .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
         ) {
             Text(
                 text = title,
@@ -122,7 +150,7 @@ fun TwoLineRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.onBackground.copy(alpha = 0.7f),
+                color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -171,20 +199,7 @@ fun <T> ReorderableList(
     }
 }
 
-@Composable
-fun LikeButton(liked: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    IconButton(onClick = onClick, modifier = modifier) {
-        Icon(
-            painterResource(if (liked) R.drawable.ic_favorite else R.drawable.ic_favorite_border),
-            contentDescription = stringResource(if (liked) R.string.unlike else R.string.like),
-            tint = if (liked) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
-    }
-}
+val MenuShape = RoundedCornerShape(20.dp)
 
 /** The three-dot button of the row called [name]. */
 @Composable
@@ -194,7 +209,11 @@ fun OverflowMenu(name: String, items: @Composable (close: () -> Unit) -> Unit) {
         IconButton(onClick = { open = true }) {
             AppIcon(R.drawable.ic_more, stringResource(R.string.more, name))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = MenuShape,
+        ) {
             items { open = false }
         }
     }
@@ -210,14 +229,30 @@ fun AppIcon(@DrawableRes icon: Int, description: String?) {
     Icon(painterResource(icon), contentDescription = description)
 }
 
+/** An empty screen: a faint cloud with [text] under it, and room for a button. */
 @Composable
-fun CenteredMessage(text: String) {
-    Box(
+fun CloudMessage(text: String, button: @Composable () -> Unit = {}) {
+    val cloud = LocalSky.current.cloud
+    val note = LocalSky.current.middle
+    Column(
         Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(32.dp),
-        contentAlignment = Alignment.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
     ) {
-        Text(text, textAlign = TextAlign.Center)
+        Canvas(Modifier.size(width = 150.dp, height = 110.dp)) {
+            drawCloudAndNote(cloud.copy(alpha = 0.55f), note)
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 320.dp),
+        )
+        button()
     }
 }
+
+fun formatTime(ms: Long): String = DateUtils.formatElapsedTime(ms / 1000)

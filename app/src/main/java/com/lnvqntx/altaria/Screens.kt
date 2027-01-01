@@ -1,5 +1,9 @@
 package com.lnvqntx.altaria
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,15 +11,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -27,8 +37,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,26 +71,27 @@ private fun Header(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = if (onBack == null) 20.dp else 8.dp),
         )
         actions()
     }
 }
 
 @Composable
-fun SongsScreen(library: LibraryViewModel, actions: SongActions, onFolders: () -> Unit) {
+fun SongsScreen(library: LibraryViewModel, actions: SongActions, onSettings: () -> Unit) {
     val results by library.results.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         Header(stringResource(R.string.app_name)) {
             SortMenu(results?.sort, onSort = library::sortBy)
-            IconButton(onClick = onFolders) {
-                AppIcon(R.drawable.ic_folder, stringResource(R.string.folders))
+            IconButton(onClick = onSettings) {
+                AppIcon(R.drawable.ic_settings, stringResource(R.string.settings))
             }
         }
-        OutlinedTextField(
+        val fieldColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.75f)
+        TextField(
             value = library.query,
             onValueChange = library::search,
-            label = { Text(stringResource(R.string.search)) },
+            placeholder = { Text(stringResource(R.string.search)) },
             singleLine = true,
             trailingIcon = {
                 if (library.query.isNotEmpty()) {
@@ -85,6 +100,13 @@ fun SongsScreen(library: LibraryViewModel, actions: SongActions, onFolders: () -
                     }
                 }
             },
+            shape = CircleShape,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = fieldColor,
+                unfocusedContainerColor = fieldColor,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
@@ -96,8 +118,8 @@ fun SongsScreen(library: LibraryViewModel, actions: SongActions, onFolders: () -
         }
         when {
             shown.songs.isNotEmpty() -> SongList(shown.songs, actions, listState)
-            shown.query.isBlank() -> CenteredMessage(stringResource(R.string.no_songs))
-            else -> CenteredMessage(stringResource(R.string.no_results))
+            shown.query.isBlank() -> CloudMessage(stringResource(R.string.no_songs))
+            else -> CloudMessage(stringResource(R.string.no_results))
         }
     }
 }
@@ -109,7 +131,11 @@ private fun SortMenu(current: SongSort?, onSort: (SongSort) -> Unit) {
         IconButton(onClick = { open = true }) {
             AppIcon(R.drawable.ic_sort, stringResource(R.string.sort))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = MenuShape,
+        ) {
             SongSort.entries.forEach { sort ->
                 DropdownMenuItem(
                     text = { Text(stringResource(sort.label)) },
@@ -131,7 +157,7 @@ fun LikedScreen(library: LibraryViewModel, actions: SongActions) {
         Header(stringResource(R.string.liked))
         val songs = liked ?: return@Column
         if (songs.isEmpty()) {
-            CenteredMessage(stringResource(R.string.no_liked))
+            CloudMessage(stringResource(R.string.no_liked))
         } else {
             SongList(songs, actions)
         }
@@ -153,7 +179,7 @@ fun PlaylistsScreen(library: LibraryViewModel, onOpen: (Long) -> Unit) {
         }
         val shown = playlists ?: return@Column
         if (shown.isEmpty()) {
-            CenteredMessage(stringResource(R.string.no_playlists))
+            CloudMessage(stringResource(R.string.no_playlists))
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown, key = { it.id }) { playlist ->
@@ -161,6 +187,10 @@ fun PlaylistsScreen(library: LibraryViewModel, onOpen: (Long) -> Unit) {
                         title = playlist.name,
                         subtitle = songCount(playlist.songs.size),
                         onClick = { onOpen(playlist.id) },
+                        leading = {
+                            val first = playlist.songs.firstOrNull()
+                            if (first != null) RowArt(first.id) else EmptyPlaylistArt(playlist.id)
+                        },
                     ) {
                         OverflowMenu(playlist.name) { close ->
                             MenuItem(R.string.rename) { close(); renaming = playlist }
@@ -197,6 +227,17 @@ fun PlaylistsScreen(library: LibraryViewModel, onOpen: (Long) -> Unit) {
 }
 
 @Composable
+private fun EmptyPlaylistArt(playlistId: Long) {
+    DrawnCover(
+        coverTint(playlistId),
+        Modifier
+            .padding(start = 8.dp)
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp)),
+    )
+}
+
+@Composable
 fun PlaylistScreen(
     library: LibraryViewModel,
     playlistId: Long,
@@ -209,7 +250,7 @@ fun PlaylistScreen(
         Header(playlist?.name.orEmpty(), onBack = onBack)
         val songs = playlist?.songs ?: return@Column
         if (songs.isEmpty()) {
-            CenteredMessage(stringResource(R.string.empty_playlist))
+            CloudMessage(stringResource(R.string.empty_playlist))
         } else {
             ReorderableList(
                 items = songs,
@@ -234,7 +275,7 @@ fun QueueScreen(player: PlayerState?, onBack: () -> Unit) {
         Header(stringResource(R.string.queue), onBack = onBack)
         if (player == null) return@Column
         if (player.queue.isEmpty()) {
-            CenteredMessage(stringResource(R.string.empty_queue))
+            CloudMessage(stringResource(R.string.empty_queue))
             return@Column
         }
         ReorderableList(
@@ -248,7 +289,10 @@ fun QueueScreen(player: PlayerState?, onBack: () -> Unit) {
                 subtitle = entry.artist,
                 isCurrent = entry.key == player.queue.getOrNull(player.currentIndex)?.key,
                 onClick = { player.playQueueEntry(entry.key) },
-                leading = dragHandle,
+                leading = {
+                    dragHandle()
+                    entry.songId.toLongOrNull()?.let { RowArt(it) }
+                },
             ) {
                 IconButton(onClick = { player.removeFromQueue(entry.key) }) {
                     AppIcon(
@@ -262,20 +306,40 @@ fun QueueScreen(player: PlayerState?, onBack: () -> Unit) {
 }
 
 @Composable
-fun FoldersScreen(library: LibraryViewModel, onBack: () -> Unit) {
+fun SettingsScreen(library: LibraryViewModel, onBack: () -> Unit) {
     val folders by library.folders.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
-        Header(stringResource(R.string.folders), onBack = onBack)
-        Text(
-            text = stringResource(R.string.folders_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        Header(stringResource(R.string.settings), onBack = onBack)
         LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                SectionTitle(stringResource(R.string.theme))
+                Row(
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppTheme.entries.forEach { theme ->
+                        ThemeCard(
+                            theme = theme,
+                            selected = theme == library.theme,
+                            onClick = { library.chooseTheme(theme) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                SectionTitle(stringResource(R.string.folders))
+                Text(
+                    text = stringResource(R.string.folders_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                )
+            }
             items(folders.orEmpty(), key = { it.path }) { folder ->
                 TwoLineRow(
                     title = folder.path.substringAfterLast('/'),
-                    subtitle = "${songCount(folder.songCount)}  ${folder.path}",
+                    subtitle = "${songCount(folder.songCount)} · ${folder.path}",
                     onClick = { library.setFolderHidden(folder.path, !folder.hidden) },
                 ) {
                     Switch(
@@ -286,6 +350,50 @@ fun FoldersScreen(library: LibraryViewModel, onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
+    )
+}
+
+/** A little picture of the theme's sky. */
+@Composable
+private fun ThemeCard(
+    theme: AppTheme,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    val sky = theme.sky
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(sky.top, sky.middle, sky.bottom)))
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = theme.colors.primary.copy(alpha = if (selected) 1f else 0.3f),
+                shape = shape,
+            )
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(Modifier.size(width = 84.dp, height = 60.dp)) {
+            drawCloudAndNote(sky.cloud, sky.middle)
+        }
+        Text(
+            text = stringResource(theme.label),
+            color = theme.colors.onSurface,
+            style = MaterialTheme.typography.titleMedium,
+        )
     }
 }
 
