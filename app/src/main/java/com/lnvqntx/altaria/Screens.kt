@@ -215,11 +215,11 @@ fun PlaylistScreen(
                 items = songs,
                 key = { it.id },
                 onMoved = { _, _, newOrder -> library.reorderPlaylist(playlistId, newOrder) },
-            ) { index, song, dragHandle ->
+            ) { song, dragHandle ->
                 SongRow(
                     song = song,
                     actions = actions,
-                    onClick = { actions.onPlay(songs, index) },
+                    onClick = { actions.onPlay(songs, songs.indexOf(song).coerceAtLeast(0)) },
                     onRemove = { library.removeFromPlaylist(playlistId, song) },
                     dragHandle = dragHandle,
                 )
@@ -242,7 +242,7 @@ fun QueueScreen(player: PlayerState?, onBack: () -> Unit) {
             key = { it.key },
             onMoved = { entry, newIndex, _ -> player.moveInQueue(entry.key, newIndex) },
             listState = rememberLazyListState(initialFirstVisibleItemIndex = player.currentIndex),
-        ) { _, entry, dragHandle ->
+        ) { entry, dragHandle ->
             TwoLineRow(
                 title = entry.title,
                 subtitle = entry.artist,

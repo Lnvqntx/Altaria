@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
@@ -137,7 +138,7 @@ fun <T> ReorderableList(
     key: (T) -> Any,
     onMoved: (item: T, newIndex: Int, newOrder: List<T>) -> Unit,
     listState: LazyListState = rememberLazyListState(),
-    row: @Composable (index: Int, item: T, dragHandle: @Composable () -> Unit) -> Unit,
+    row: @Composable (item: T, dragHandle: @Composable () -> Unit) -> Unit,
 ) {
     // The order on screen, which runs ahead of [items] during a drag.
     var shown by remember { mutableStateOf(items) }
@@ -150,9 +151,9 @@ fun <T> ReorderableList(
         }
     }
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
-        itemsIndexed(shown, key = { _, item -> key(item) }) { index, item ->
+        items(shown, key = key) { item ->
             ReorderableItem(reorderState, key = key(item)) {
-                row(index, item) {
+                row(item) {
                     IconButton(
                         onClick = {},
                         modifier = Modifier.draggableHandle(
