@@ -118,7 +118,10 @@ class ScreenshotTest : PhoneTest() {
         val player = connect()
         player.setMediaItems(queue(), 3, 83_000)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.library().chooseTheme(theme) }
+            scenario.onActivity {
+                it.library().chooseTheme(theme)
+                it.library().streamOnWifiOnly(false)
+            }
             fun save(name: String) = scenario.save("${theme.name.lowercase()}-$name")
             waitForDescription("Queue")
             waitForText("Blue Hour")

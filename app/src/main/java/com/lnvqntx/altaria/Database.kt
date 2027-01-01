@@ -17,7 +17,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-// Songs are stored by their id in the app: a MediaStore id, or a negative one for Audius. Rows whose file is gone are left alone and simply not
+// Songs are stored by their id in the app: a MediaStore id, or a negative one for Audius.
+// Rows whose file is gone are left alone and simply not
 // shown, so songs on an SD card come back with their likes when the card does.
 
 @Entity(tableName = "liked_songs")
