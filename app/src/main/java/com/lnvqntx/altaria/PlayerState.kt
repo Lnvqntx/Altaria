@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.delay
+
+/** [key] tells apart two entries of the same song. */
+data class QueueEntry(val key: String, val songId: String, val title: String, val artist: String)
 
 /** What the screen shows about the player, kept in step with the playback service. */
 @OptIn(UnstableApi::class)
@@ -39,13 +43,51 @@ class PlayerState(private val player: Player) {
     var positionMs by mutableLongStateOf(0)
         private set
 
-    fun refresh() {
+    var queue by mutableStateOf<List<QueueEntry>>(emptyList())
+        private set
+    var currentIndex by mutableIntStateOf(0)
+        private set
+    var shuffle by mutableStateOf(false)
+        private set
+    var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
+        private set
+
+    fun refreshAll() {
+        refreshQueue()
+        refresh()
+    }
+
+    private fun refreshQueue() {
+        queue = List(player.mediaItemCount) { index ->
+            val item = player.getMediaItemAt(index)
+            val metadata = item.mediaMetadata
+            QueueEntry(
+                key = metadata.extras?.getLong(EXTRA_QUEUE_ID)?.toString() ?: "index $index",
+                songId = item.mediaId,
+                title = metadata.title?.toString().orEmpty(),
+                artist = metadata.artist?.toString().orEmpty(),
+            )
+        }
+    }
+
+    fun onEvents(events: Player.Events) {
+        if (events.contains(Player.EVENT_TIMELINE_CHANGED)) refreshQueue()
+        refresh()
+    }
+
+    private fun refresh() {
         songId = player.currentMediaItem?.mediaId
         title = player.mediaMetadata.title?.toString().orEmpty()
         showPlay = Util.shouldShowPlayButton(player)
         isPlaying = player.isPlaying
         hasNext = player.hasNextMediaItem()
-        durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0
+        currentIndex = player.currentMediaItemIndex
+        shuffle = player.shuffleModeEnabled
+        repeatMode = player.repeatMode
+        // A restored song is not opened until it is played; its listed length does until then.
+        durationMs = player.duration.takeIf { it != C.TIME_UNSET }
+            ?: player.currentMediaItem?.mediaMetadata?.extras?.getLong(EXTRA_DURATION_MS)
+            ?: 0
         refreshPosition()
     }
 
@@ -57,6 +99,42 @@ class PlayerState(private val player: Player) {
         player.setMediaItems(songs.map(Song::toMediaItem), index, 0)
         player.prepare()
         player.play()
+    }
+
+    fun playNext(song: Song) {
+        val index = if (player.mediaItemCount == 0) 0 else player.currentMediaItemIndex + 1
+        player.addMediaItem(index, song.toMediaItem())
+    }
+
+    fun addToQueue(song: Song) = player.addMediaItem(song.toMediaItem())
+
+    fun playQueueEntry(key: String) = withIndex(key) { index ->
+        player.seekToDefaultPosition(index)
+        player.prepare()
+        player.play()
+    }
+
+    fun removeFromQueue(key: String) = withIndex(key) { player.removeMediaItem(it) }
+
+    fun moveInQueue(key: String, newIndex: Int) = withIndex(key) { index ->
+        player.moveMediaItem(index, newIndex)
+    }
+
+    private fun withIndex(key: String, action: (Int) -> Unit) {
+        val index = queue.indexOfFirst { it.key == key }
+        if (index >= 0) action(index)
+    }
+
+    fun toggleShuffle() {
+        player.shuffleModeEnabled = !player.shuffleModeEnabled
+    }
+
+    fun cycleRepeat() {
+        player.repeatMode = when (player.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
     }
 
     fun playPause() {
@@ -93,13 +171,13 @@ fun rememberPlayerState(): PlayerState? {
     }
 
     val player = controller ?: return null
-    val state = remember(player) { PlayerState(player).apply { refresh() } }
+    val state = remember(player) { PlayerState(player).apply { refreshAll() } }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) = state.refresh()
+            override fun onEvents(player: Player, events: Player.Events) = state.onEvents(events)
         }
         player.addListener(listener)
-        state.refresh()
+        state.refreshAll()
         onDispose { player.removeListener(listener) }
     }
     LaunchedEffect(state, state.isPlaying) {

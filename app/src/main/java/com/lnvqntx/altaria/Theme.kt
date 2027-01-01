@@ -17,6 +17,12 @@ private val SkyColors = darkColorScheme(
     onBackground = CloudWhite,
     surface = NightSky,
     onSurface = CloudWhite,
+    onSurfaceVariant = Color(0xFFBFD0E8),
+    secondaryContainer = DeepBlue,
+    onSecondaryContainer = CloudWhite,
+    surfaceContainer = Color(0xFF12213F),
+    surfaceContainerHigh = Color(0xFF182B4F),
+    surfaceContainerHighest = Color(0xFF213760),
 )
 
 @Composable
