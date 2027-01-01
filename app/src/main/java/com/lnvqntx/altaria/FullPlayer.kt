@@ -124,18 +124,20 @@ fun Modifier.playerSheetDrag(sheet: PlayerSheetState): Modifier = composed {
 @Composable
 fun FullPlayer(
     state: PlayerState,
-    songId: Long,
+    song: Song,
     liked: Boolean,
     onLike: () -> Unit,
     onQueue: () -> Unit,
+    onViewArtist: (AudiusInfo) -> Unit,
+    onViewOnAudius: (AudiusInfo) -> Unit,
     sheet: PlayerSheetState,
     tiles: List<ImageBitmap>,
     drift: FloatState,
 ) {
     val sky = LocalSky.current
-    val art = rememberArt(songId)
+    val art = rememberArt(song)
     val tint by animateColorAsState(
-        (art?.tint ?: coverTint(songId)).asNightTint(),
+        (art?.tint ?: coverTint(song.id)).asNightTint(),
         tween(900),
         label = "tint",
     )
@@ -172,7 +174,15 @@ fun FullPlayer(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     ControlButton(R.drawable.ic_down, R.string.close_player, onClick = sheet::close)
-                    ControlButton(R.drawable.ic_queue, R.string.queue, onClick = onQueue)
+                    Row {
+                        ControlButton(R.drawable.ic_queue, R.string.queue, onClick = onQueue)
+                        song.audius?.let { audius ->
+                            OverflowMenu(song.title) { close ->
+                                MenuItem(R.string.view_artist) { close(); onViewArtist(audius) }
+                                MenuItem(R.string.view_on_audius) { close(); onViewOnAudius(audius) }
+                            }
+                        }
+                    }
                 }
                 if (wide) {
                     Row(
@@ -182,13 +192,13 @@ fun FullPlayer(
                         horizontalArrangement = Arrangement.spacedBy(32.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PlayerArt(state, songId, Modifier.weight(0.8f))
+                        PlayerArt(state, song, Modifier.weight(0.8f))
                         PlayerPanel(state, liked, onLike, Modifier.weight(1.2f))
                     }
                 } else {
                     PlayerArt(
                         state,
-                        songId,
+                        song,
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -207,16 +217,16 @@ fun FullPlayer(
 }
 
 @Composable
-private fun PlayerArt(state: PlayerState, songId: Long, modifier: Modifier) {
+private fun PlayerArt(state: PlayerState, song: Song, modifier: Modifier) {
     val scale by animateFloatAsState(
         if (state.showPlay) 0.88f else 1f,
         spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow),
         label = "art size",
     )
     Box(modifier, contentAlignment = Alignment.Center) {
-        Crossfade(songId, animationSpec = tween(500), label = "art") { id ->
+        Crossfade(song, animationSpec = tween(500), label = "art") { shown ->
             LargeSongArt(
-                id,
+                shown,
                 Modifier
                     .aspectRatio(1f)
                     .graphicsLayer {

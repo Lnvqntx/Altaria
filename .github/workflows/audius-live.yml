@@ -1,28 +1,47 @@
+# Asks the real Audius service the same things the app does. Problems show up as warnings here
+# and never fail the build, because they are not always caused by a change to the app.
 name: Audius live check
-on: [push]
+
+on:
+  push:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   live:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
     steps:
-      - run: |
-          A=https://api.audius.co/v1; N=app_name=Altaria
-          g() { echo "=== $1"; curl -s -m 25 -o o.json -w '%{http_code} %{content_type} %{time_total}s\n' "$A$1" || true; }
-          slim='.data | length as $n | {n:$n, first:(.[0]|del(.track_segments,.download,.ddex_app,.cover_art_cids,.field_visibility))}'
+      - name: Check Audius
+        run: |
           set +e
-          g "/tracks/trending?limit=3&$N"; jq -c "$slim" o.json; T=$(jq -r '.data[0].id' o.json); U=$(jq -r '.data[0].user.id' o.json); L=$(jq -r '.data[0].permalink' o.json)
-          g "/tracks/trending?limit=100&$N"; jq -c '[.data[]|{s:.is_streamable,g:.is_stream_gated,a:.access.stream,d:.is_delete,v:.is_available,u:.is_unlisted,k:.allowed_api_keys}]|group_by(.)|map({x:.[0],n:length})' o.json
-          g "/tracks/trending?limit=25&offset=25&time=week&genre=Electronic&$N"; jq -c '[.data[].genre]|unique,length' o.json
-          g "/tracks/trending?limit=5&genre=Hip-Hop%2FRap&$N"; jq -c '[.data[].genre]' o.json
-          g "/tracks/trending?limit=5&offset=100&$N"; jq -c '.data|length' o.json
-          g "/tracks/search?query=rain&limit=50&offset=0&$N"; jq -c '[.data[]|{t:.title,s:.is_streamable,g:.is_stream_gated,a:.access.stream}]|length,.[0:5]' o.json
-          g "/tracks/search?query=rain&limit=50&includePurchaseable=true&$N"; jq -c '[.data[]|{s:.is_streamable,g:.is_stream_gated,a:.access.stream,c:.stream_conditions}]|group_by(.)|map({x:.[0],n:length})' o.json
-          g "/users/search?query=rain&limit=20&$N"; jq -c '.data|length,(.[0]|{id,name,handle,profile_picture,track_count,is_deactivated,is_available})' o.json
-          g "/users/$U?$N"; jq -c '.data|{id,name,handle,profile_picture,track_count}' o.json
-          g "/users/$U/tracks?limit=100&offset=0&$N"; jq -c '.data|length' o.json
-          g "/tracks?id=$T&id=zzzzz&$N"; jq -c '.data|length' o.json
-          g "/tracks/zzzzz?$N"; head -c 400 o.json; echo
-          echo "=== stream $T"; curl -s -m 30 -o /dev/null -D - -H 'Range: bytes=0-999' "$A/tracks/$T/stream?$N" | cut -c1-200 | head -20
-          echo "--follow"; curl -sL -m 30 -o s.mp3 -H 'Range: bytes=0-9999' -w '%{http_code} %{content_type} %{size_download}\n' "$A/tracks/$T/stream?$N"; file s.mp3
-          echo "=== page"; curl -s -o /dev/null -m 20 -w '%{http_code}\n' "https://audius.co$L"
+          api=https://api.audius.co/v1
+          app=app_name=Altaria
+          check() { # name, path, jq condition
+            if curl -sS -m 25 --retry 2 -o answer.json "$api/$2" && jq -e "$3" answer.json > /dev/null
+            then echo "OK: $1"
+            else echo "::warning::Audius: $1 did not work"; head -c 500 answer.json; echo
+            fi
+          }
+          song='.id and .title and .duration and .permalink and .user.id and .user.name and .artwork["480x480"] and (.access | has("stream")) and has("is_stream_gated")'
+          check trending "tracks/trending?limit=30&offset=0&$app" ".data | length == 30 and (.[0] | $song)"
+          id=$(jq -r '.data[0].id' answer.json)
+          artist=$(jq -r '.data[0].user.id' answer.json)
+          page=$(jq -r '.data[0].permalink' answer.json)
+          check "second page" "tracks/trending?limit=30&offset=30&$app" '.data | length == 30'
+          check genre "tracks/trending?genre=R%26B%2FSoul&limit=30&offset=0&$app" '.data | length > 0 and all(.genre == "R&B/Soul")'
+          check "song search" "tracks/search?query=rain&limit=30&offset=0&$app" ".data | length > 0 and (.[0] | $song)"
+          check "artist search" "users/search?query=rain&limit=30&offset=0&$app" '.data | length > 0 and (.[0] | .id and .name and .handle)'
+          check artist "users/$artist?$app" '.data.name'
+          check "artist songs" "users/$artist/tracks?limit=30&offset=0&$app" '.data | length > 0'
+          check "songs by id" "tracks?id=$id&$app" '.data | length == 1'
+          type=$(curl -sSL -m 40 -r 0-9999 -o song -w '%{http_code} %{content_type}' "$api/tracks/$id/stream?$app")
+          case "$type" in
+            "206 audio/"*) echo "OK: stream" ;;
+            *) echo "::warning::Audius: streaming answered $type" ;;
+          esac
+          status=$(curl -sS -m 25 -o /dev/null -w '%{http_code}' "https://audius.co$page")
+          [ "$status" = 200 ] && echo "OK: song page" || echo "::warning::Audius: the song page answered $status"

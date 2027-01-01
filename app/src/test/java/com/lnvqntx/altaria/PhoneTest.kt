@@ -51,6 +51,7 @@ abstract class PhoneTest {
     fun setUp() {
         FakeMediaStore.ids = listOf(1, 2, 3, 4)
         Robolectric.buildContentProvider(FakeMediaStore::class.java).create("media")
+        FakeAudius.install()
         shadowOf(app).grantPermissions(AudioPermission)
         // Opening it takes a while the first time, which would outlast the waits below.
         AltariaDatabase.get(app).openHelper.writableDatabase
@@ -62,6 +63,7 @@ abstract class PhoneTest {
         stopService()
         AltariaDatabase.closeForTest()
         ArtCache.clear()
+        Audius.fetch = Audius::download
     }
 
     protected fun startService() {
@@ -107,6 +109,8 @@ abstract class PhoneTest {
 
     protected fun items(vararg ids: Long) =
         ids.map { Song(it, "Song $it", "Artist", 60_000, 0, "/music").toMediaItem() }
+
+    protected fun MainActivity.discover() = ViewModelProvider(this)[DiscoverViewModel::class.java]
 
     protected fun MainActivity.library() = ViewModelProvider(this)[LibraryViewModel::class.java]
 

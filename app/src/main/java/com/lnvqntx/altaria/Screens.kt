@@ -48,7 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-private fun Header(
+fun Header(
     title: String,
     onBack: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {},
@@ -87,29 +87,10 @@ fun SongsScreen(library: LibraryViewModel, actions: SongActions, onSettings: () 
                 AppIcon(R.drawable.ic_settings, stringResource(R.string.settings))
             }
         }
-        val fieldColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.75f)
-        TextField(
-            value = library.query,
-            onValueChange = library::search,
-            placeholder = { Text(stringResource(R.string.search)) },
-            singleLine = true,
-            trailingIcon = {
-                if (library.query.isNotEmpty()) {
-                    IconButton(onClick = { library.search("") }) {
-                        AppIcon(R.drawable.ic_close, stringResource(R.string.clear_search))
-                    }
-                }
-            },
-            shape = CircleShape,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = fieldColor,
-                unfocusedContainerColor = fieldColor,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        SearchField(
+            query = library.query,
+            hint = stringResource(R.string.search),
+            onSearch = library::search,
         )
         val shown = results ?: return@Column
         // A new search or sort starts at the top again.
@@ -122,6 +103,34 @@ fun SongsScreen(library: LibraryViewModel, actions: SongActions, onSettings: () 
             else -> CloudMessage(stringResource(R.string.no_results))
         }
     }
+}
+
+@Composable
+fun SearchField(query: String, hint: String, onSearch: (String) -> Unit) {
+    val fieldColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.75f)
+    TextField(
+        value = query,
+        onValueChange = onSearch,
+        placeholder = { Text(hint) },
+        singleLine = true,
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onSearch("") }) {
+                    AppIcon(R.drawable.ic_close, stringResource(R.string.clear_search))
+                }
+            }
+        },
+        shape = CircleShape,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = fieldColor,
+            unfocusedContainerColor = fieldColor,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+    )
 }
 
 @Composable
@@ -189,7 +198,7 @@ fun PlaylistsScreen(library: LibraryViewModel, onOpen: (Long) -> Unit) {
                         onClick = { onOpen(playlist.id) },
                         leading = {
                             val first = playlist.songs.firstOrNull()
-                            if (first != null) RowArt(first.id) else EmptyPlaylistArt(playlist.id)
+                            if (first != null) RowArt(first) else EmptyPlaylistArt(playlist.id)
                         },
                     ) {
                         OverflowMenu(playlist.name) { close ->
@@ -285,19 +294,19 @@ fun QueueScreen(player: PlayerState?, onBack: () -> Unit) {
             listState = rememberLazyListState(initialFirstVisibleItemIndex = player.currentIndex),
         ) { entry, dragHandle ->
             TwoLineRow(
-                title = entry.title,
-                subtitle = entry.artist,
+                title = entry.song.title,
+                subtitle = entry.song.artist,
                 isCurrent = entry.key == player.queue.getOrNull(player.currentIndex)?.key,
                 onClick = { player.playQueueEntry(entry.key) },
                 leading = {
                     dragHandle()
-                    entry.songId.toLongOrNull()?.let { RowArt(it) }
+                    RowArt(entry.song)
                 },
             ) {
                 IconButton(onClick = { player.removeFromQueue(entry.key) }) {
                     AppIcon(
                         R.drawable.ic_close,
-                        stringResource(R.string.remove_from_queue, entry.title),
+                        stringResource(R.string.remove_from_queue, entry.song.title),
                     )
                 }
             }
@@ -328,6 +337,18 @@ fun SettingsScreen(library: LibraryViewModel, onBack: () -> Unit) {
                         )
                     }
                 }
+                SectionTitle(stringResource(R.string.audius))
+                TwoLineRow(
+                    title = stringResource(R.string.wifi_only),
+                    subtitle = stringResource(R.string.wifi_only_hint),
+                    onClick = { library.streamOnWifiOnly(!library.wifiOnly) },
+                ) {
+                    Switch(
+                        checked = library.wifiOnly,
+                        onCheckedChange = library::streamOnWifiOnly,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
                 SectionTitle(stringResource(R.string.folders))
                 Text(
                     text = stringResource(R.string.folders_hint),
@@ -354,7 +375,7 @@ fun SettingsScreen(library: LibraryViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+fun SectionTitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,

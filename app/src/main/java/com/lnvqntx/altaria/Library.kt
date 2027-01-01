@@ -16,6 +16,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import java.io.IOException
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +36,9 @@ private const val MIN_DURATION_MS = 30_000
 /** Extras on a queue item. */
 const val EXTRA_QUEUE_ID = "queueId"
 const val EXTRA_DURATION_MS = "durationMs"
+private const val EXTRA_ARTIST_ID = "artistId"
+private const val EXTRA_COVERS = "covers"
+private const val EXTRA_PERMALINK = "permalink"
 
 val AudioPermission: String =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -50,6 +54,8 @@ data class Song(
     val durationMs: Long,
     val addedAt: Long,
     val folder: String,
+    /** Null for a song on the phone. */
+    val audius: AudiusInfo? = null,
 ) {
     /** Each call makes a separate queue entry, so a song can be in the queue twice. */
     fun toMediaItem(): MediaItem = MediaItem.Builder()
@@ -58,10 +64,17 @@ data class Song(
             MediaMetadata.Builder()
                 .setTitle(title)
                 .setArtist(artist)
+                // For the lock screen and notification. Phone songs have theirs in the file.
+                .setArtworkUri(audius?.covers?.firstOrNull()?.let(Uri::parse))
                 .setExtras(
                     Bundle().apply {
                         putLong(EXTRA_QUEUE_ID, Random.nextLong())
                         putLong(EXTRA_DURATION_MS, durationMs)
+                        audius?.let {
+                            putString(EXTRA_ARTIST_ID, it.artistId)
+                            putStringArrayList(EXTRA_COVERS, ArrayList(it.covers))
+                            putString(EXTRA_PERMALINK, it.permalink)
+                        }
                     },
                 )
                 .build(),
@@ -69,8 +82,34 @@ data class Song(
         .build()
 }
 
-fun songUri(id: Long): Uri =
+/** The song a queue item was made from, or null if it was not made by this app. */
+fun MediaItem.toSong(): Song? {
+    val id = mediaId.toLongOrNull() ?: return null
+    val extras = mediaMetadata.extras ?: Bundle.EMPTY
+    return Song(
+        id = id,
+        title = mediaMetadata.title?.toString().orEmpty(),
+        artist = mediaMetadata.artist?.toString().orEmpty(),
+        durationMs = extras.getLong(EXTRA_DURATION_MS),
+        addedAt = 0,
+        folder = "",
+        audius = if (isAudius(id)) {
+            AudiusInfo(
+                artistId = extras.getString(EXTRA_ARTIST_ID).orEmpty(),
+                covers = extras.getStringArrayList(EXTRA_COVERS).orEmpty(),
+                permalink = extras.getString(EXTRA_PERMALINK).orEmpty(),
+            )
+        } else {
+            null
+        },
+    )
+}
+
+fun songUri(id: Long): Uri = if (isAudius(id)) {
+    Audius.streamUri(id)
+} else {
     ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+}
 
 enum class SongSort(@StringRes val label: Int, val order: Comparator<Song>) {
     Title(R.string.sort_title, compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }),
@@ -91,7 +130,7 @@ data class Folder(val path: String, val songCount: Int, val hidden: Boolean)
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AltariaDatabase.get(application).library()
-    private val settings = application.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val settings = settingsOf(application)
 
     /** Null until the first load finishes. The flows below stay null until then too. */
     private val allSongs = MutableStateFlow<List<Song>?>(null)
@@ -100,6 +139,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         combine(allSongs.filterNotNull(), dao.hiddenFolders()) { songs, hidden ->
             val hiddenSet = hidden.toSet()
             songs.filter { it.folder !in hiddenSet }
+        }
+
+    /** Liked and in playlists, these mix with the phone's songs. */
+    private val savedSongs: Flow<Map<Long, Song>> =
+        combine(visibleSongs, dao.audiusSongs()) { songs, audius ->
+            (songs + audius.map(AudiusSong::toSong)).associateBy { it.id }
         }
 
     var query by mutableStateOf("")
@@ -128,14 +173,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val likedIds: StateFlow<Set<Long>?> = dao.likedIds().map { it.toSet() }.state()
 
     val likedSongs: StateFlow<List<Song>?> =
-        combine(visibleSongs, dao.likedIds()) { songs, ids ->
-            val byId = songs.associateBy { it.id }
+        combine(savedSongs, dao.likedIds()) { byId, ids ->
             ids.mapNotNull(byId::get)
         }.state()
 
     val playlists: StateFlow<List<PlaylistWithSongs>?> =
-        combine(visibleSongs, dao.playlists(), dao.playlistSongs()) { songs, playlists, entries ->
-            val byId = songs.associateBy { it.id }
+        combine(savedSongs, dao.playlists(), dao.playlistSongs()) { byId, playlists, entries ->
             val byPlaylist = entries.groupBy { it.playlistId }
             playlists.map { playlist ->
                 PlaylistWithSongs(
@@ -163,6 +206,30 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Without the audio permission there are no phone songs, but Audius still works. */
+    fun withoutPhoneSongs() {
+        allSongs.value = emptyList()
+    }
+
+    private var checkedAudius = false
+
+    /** Once per visit: hides saved Audius songs that are gone or locked, and updates the rest. */
+    fun checkAudiusSongs() {
+        if (checkedAudius || !isOnline(getApplication())) return
+        checkedAudius = true
+        viewModelScope.launch {
+            try {
+                for (ids in dao.audiusSongIds().chunked(Audius.MAX_IDS)) {
+                    val found = Audius.songs(ids.map(::audiusIdOf))
+                    // Not a single one left is more likely a fault at Audius.
+                    if (found.isNotEmpty() || ids.size == 1) dao.updateAudiusSongs(ids, found)
+                }
+            } catch (_: IOException) {
+                checkedAudius = false
+            }
+        }
+    }
+
     fun search(text: String) {
         query = text
         queryFlow.value = text
@@ -178,18 +245,27 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         settings.edit().putString("theme", newTheme.name).apply()
     }
 
-    fun toggleLike(songId: Long) = edit { toggleLike(songId) }
+    var wifiOnly by mutableStateOf(settings.getBoolean(SETTING_WIFI_ONLY, false))
+        private set
+
+    /** The playback service watches this setting. */
+    fun streamOnWifiOnly(only: Boolean) {
+        wifiOnly = only
+        settings.edit().putBoolean(SETTING_WIFI_ONLY, only).apply()
+    }
+
+    fun toggleLike(song: Song) = edit { toggleLike(song) }
 
     fun createPlaylist(name: String, firstSong: Song? = null) = edit {
         val id = createPlaylist(Playlist(name = name))
-        if (firstSong != null) addToPlaylist(id, firstSong.id)
+        if (firstSong != null) addToPlaylist(id, firstSong)
     }
 
     fun renamePlaylist(id: Long, name: String) = edit { renamePlaylist(id, name) }
 
     fun deletePlaylist(id: Long) = edit { deletePlaylist(id) }
 
-    fun addToPlaylist(id: Long, song: Song) = edit { addToPlaylist(id, song.id) }
+    fun addToPlaylist(id: Long, song: Song) = edit { addToPlaylist(id, song) }
 
     fun removeFromPlaylist(id: Long, song: Song) = edit { removeFromPlaylist(id, song.id) }
 

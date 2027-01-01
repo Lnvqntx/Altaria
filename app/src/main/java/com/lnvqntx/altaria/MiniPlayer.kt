@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun MiniPlayer(
     state: PlayerState,
-    songId: Long,
+    song: Song,
     liked: Boolean,
     onLike: () -> Unit,
     onQueue: () -> Unit,
@@ -41,7 +41,7 @@ fun MiniPlayer(
     ) {
         Column(Modifier.padding(start = 12.dp, top = 10.dp, end = 4.dp, bottom = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SongArt(songId, Modifier.size(48.dp))
+                SongArt(song, Modifier.size(48.dp))
                 Column(
                     Modifier
                         .weight(1f)

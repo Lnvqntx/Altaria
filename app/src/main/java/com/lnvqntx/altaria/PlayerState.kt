@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -26,12 +27,16 @@ import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.delay
 
 /** [key] tells apart two entries of the same song. */
-data class QueueEntry(val key: String, val songId: String, val title: String, val artist: String)
+data class QueueEntry(val key: String, val song: Song)
 
 /** What the screen shows about the player, kept in step with the playback service. */
 @OptIn(UnstableApi::class)
 class PlayerState(private val player: Player) {
-    var songId by mutableStateOf<String?>(null)
+    var song by mutableStateOf<Song?>(null)
+        private set
+
+    /** Set when playback stopped because of a problem. */
+    var error by mutableStateOf<PlaybackException?>(null)
         private set
     var title by mutableStateOf("")
         private set
@@ -63,15 +68,12 @@ class PlayerState(private val player: Player) {
     }
 
     private fun refreshQueue() {
-        queue = List(player.mediaItemCount) { index ->
+        queue = (0 until player.mediaItemCount).mapNotNull { index ->
             val item = player.getMediaItemAt(index)
-            val metadata = item.mediaMetadata
-            QueueEntry(
-                key = metadata.extras?.getLong(EXTRA_QUEUE_ID)?.toString() ?: "index $index",
-                songId = item.mediaId,
-                title = metadata.title?.toString().orEmpty(),
-                artist = metadata.artist?.toString().orEmpty(),
-            )
+            item.toSong()?.let { song ->
+                val id = item.mediaMetadata.extras?.getLong(EXTRA_QUEUE_ID)
+                QueueEntry(key = id?.toString() ?: "index $index", song = song)
+            }
         }
     }
 
@@ -81,7 +83,8 @@ class PlayerState(private val player: Player) {
     }
 
     private fun refresh() {
-        songId = player.currentMediaItem?.mediaId
+        song = player.currentMediaItem?.toSong()
+        error = player.playerError
         title = player.mediaMetadata.title?.toString().orEmpty()
         artist = player.mediaMetadata.artist?.toString().orEmpty()
         showPlay = Util.shouldShowPlayButton(player)
@@ -147,9 +150,26 @@ class PlayerState(private val player: Player) {
         Util.handlePlayPauseButtonAction(player)
     }
 
-    fun next() = player.seekToNext()
+    /** Tries the song that failed again, from where it stopped. */
+    fun retry() {
+        player.prepare()
+        player.play()
+    }
 
-    fun previous() = player.seekToPrevious()
+    fun next() {
+        player.seekToNext()
+        recover()
+    }
+
+    fun previous() {
+        player.seekToPrevious()
+        recover()
+    }
+
+    /** After a problem the player stays stopped until it is told to load again. */
+    private fun recover() {
+        if (player.playerError != null) player.prepare()
+    }
 
     fun seekTo(positionMs: Long) {
         player.seekTo(positionMs)

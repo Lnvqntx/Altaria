@@ -19,4 +19,14 @@ class OrderingTest {
         // Order was 0 1 2; shuffled to 2 0 1, with one song added after 2 and one at the end.
         assertEquals(listOf(2, 3, 0, 1, 4), unshuffledIndices(listOf(2, null, 0, 1, null)))
     }
+
+    @Test
+    fun aFailedSongIsFollowedByOneThatCanWork() {
+        val queue = listOf(1L, -5L, -6L, 2L)
+        assertEquals(2, nextToTry(queue, 1, wrap = false, phoneOnly = false))
+        assertEquals(3, nextToTry(queue, 1, wrap = false, phoneOnly = true))
+        assertEquals(null, nextToTry(queue, 3, wrap = false, phoneOnly = false))
+        assertEquals(0, nextToTry(queue, 3, wrap = true, phoneOnly = false))
+        assertEquals(null, nextToTry(listOf(-5L, -6L), 0, wrap = true, phoneOnly = true))
+    }
 }

@@ -13,13 +13,19 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -33,6 +39,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.pow
@@ -42,6 +50,7 @@ import kotlinx.coroutines.withContext
 
 private const val SMALL_PX = 168
 private const val LARGE_PX = 1080
+private const val ARTIST_PX = 320
 private const val MAX_TINT_LUMINANCE = 0.07f
 private const val SMALL_CACHE_BYTES = 24 * 1024 * 1024
 
@@ -55,32 +64,56 @@ object ArtCache {
             value.image?.let { it.width * it.height * 4 } ?: 64
     }
     private val large = LruCache<Long, ImageBitmap>(3)
+    private val artists = LruCache<String, ImageBitmap>(40)
 
     /** A few at a time. Rows scrolled past before their turn cancel their request. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val dispatcher = Dispatchers.IO.limitedParallelism(3)
 
+    /** Separate, so a slow connection never holds up the covers on the phone. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val webDispatcher = Dispatchers.IO.limitedParallelism(4)
+
     fun small(songId: Long): Art? = small.get(songId)
 
     fun large(songId: Long): ImageBitmap? = large.get(songId)
 
-    suspend fun loadSmall(context: Context, songId: Long): Art = small.get(songId)
-        ?: withContext(dispatcher) {
-            val bitmap = readThumbnail(context, songId)?.let {
-                ThumbnailUtils.extractThumbnail(it, minOf(SMALL_PX, it.width), minOf(SMALL_PX, it.height))
+    suspend fun loadSmall(context: Context, song: Song): Art = small.get(song.id)
+        ?: withContext(if (song.audius != null) webDispatcher else dispatcher) {
+            val picture = if (song.audius != null) {
+                readWeb(song.audius.covers, SMALL_PX)
+            } else {
+                readThumbnail(context, song.id)
             }
-            Art(bitmap?.asImageBitmap(), bitmap?.overallColor() ?: coverTint(songId))
-                .also { small.put(songId, it) }
+            val bitmap = picture?.squared(SMALL_PX)
+            Art(bitmap?.asImageBitmap(), bitmap?.overallColor() ?: coverTint(song.id)).also {
+                // A cover that did not arrive may do so next time.
+                if (bitmap != null || song.audius?.covers.isNullOrEmpty()) small.put(song.id, it)
+            }
         }
 
-    suspend fun loadLarge(context: Context, songId: Long): ImageBitmap? = large.get(songId)
-        ?: withContext(dispatcher) {
-            readEmbedded(context, songId, LARGE_PX)?.asImageBitmap()?.also { large.put(songId, it) }
+    suspend fun loadLarge(context: Context, song: Song): ImageBitmap? = large.get(song.id)
+        ?: withContext(if (song.audius != null) webDispatcher else dispatcher) {
+            val picture = if (song.audius != null) {
+                readWeb(song.audius.covers.map { it.replace("480x480", "1000x1000") }, LARGE_PX)
+            } else {
+                readEmbedded(context, song.id, LARGE_PX)
+            }
+            picture?.asImageBitmap()?.also { large.put(song.id, it) }
         }
+
+    suspend fun loadArtist(artist: AudiusArtist): ImageBitmap? = artists.get(artist.id)
+        ?: withContext(webDispatcher) {
+            readWeb(artist.covers, ARTIST_PX)?.squared(ARTIST_PX)?.asImageBitmap()
+                ?.also { artists.put(artist.id, it) }
+        }
+
+    fun artist(artistId: String): ImageBitmap? = artists.get(artistId)
 
     fun clear() {
         small.evictAll()
         large.evictAll()
+        artists.evictAll()
     }
 }
 
@@ -101,13 +134,23 @@ private fun readEmbedded(context: Context, songId: Long, wantedPx: Int): Bitmap?
         retriever.embeddedPicture
     } finally {
         retriever.release()
-    } ?: return@orNull null
+    }
+    bytes?.let { decode(it, wantedPx) }
+}
+
+private fun readWeb(addresses: List<String>, wantedPx: Int): Bitmap? =
+    addresses.firstNotNullOfOrNull { address -> orNull { decode(Audius.fetch(address), wantedPx) } }
+
+private fun Bitmap.squared(px: Int): Bitmap =
+    minOf(px, width, height).let { ThumbnailUtils.extractThumbnail(this, it, it) }
+
+private fun decode(bytes: ByteArray, wantedPx: Int): Bitmap? {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     val side = minOf(options.outWidth, options.outHeight)
     options.inSampleSize = Integer.highestOneBit((side / wantedPx).coerceAtLeast(1))
     options.inJustDecodeBounds = false
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
 }
 
 /** Missing, deleted and broken files all fail in their own way, and all just mean no cover. */
@@ -154,42 +197,86 @@ fun coverTint(id: Long): Color =
 
 /** The small cover, or null while it loads. */
 @Composable
-fun rememberArt(songId: Long): Art? {
+fun rememberArt(song: Song): Art? {
     val context = LocalContext.current.applicationContext
-    var art by remember(songId) { mutableStateOf(ArtCache.small(songId)) }
-    LaunchedEffect(songId) {
-        if (art == null) art = ArtCache.loadSmall(context, songId)
+    var art by remember(song.id) { mutableStateOf(ArtCache.small(song.id)) }
+    LaunchedEffect(song.id) {
+        if (art == null) art = ArtCache.loadSmall(context, song)
     }
     return art
 }
 
 @Composable
-fun SongArt(songId: Long, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
-    val art = rememberArt(songId)
-    ArtFrame(modifier, corner) {
-        when {
-            art == null -> Unit
-            art.image == null -> DrawnCover(art.tint)
-            else -> CoverImage(art.image)
+fun SongArt(song: Song, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
+    val art = rememberArt(song)
+    Box(modifier) {
+        ArtFrame(Modifier.fillMaxSize(), corner) {
+            when {
+                art == null -> Unit
+                art.image == null -> DrawnCover(art.tint)
+                else -> CoverImage(art.image)
+            }
         }
+        if (song.audius != null) AudiusBadge(18.dp, Modifier.align(Alignment.BottomEnd))
     }
 }
 
 /** For the full-screen player: shows the small cover until the sharp one is ready. */
 @Composable
-fun LargeSongArt(songId: Long, modifier: Modifier = Modifier, corner: Dp = 28.dp) {
+fun LargeSongArt(song: Song, modifier: Modifier = Modifier, corner: Dp = 28.dp) {
     val context = LocalContext.current.applicationContext
-    val art = rememberArt(songId)
-    var sharp by remember(songId) { mutableStateOf(ArtCache.large(songId)) }
-    LaunchedEffect(songId) {
-        if (sharp == null) sharp = ArtCache.loadLarge(context, songId)
+    val art = rememberArt(song)
+    var sharp by remember(song.id) { mutableStateOf(ArtCache.large(song.id)) }
+    LaunchedEffect(song.id) {
+        if (sharp == null) sharp = ArtCache.loadLarge(context, song)
     }
-    ArtFrame(modifier, corner) {
-        val image = sharp ?: art?.image
-        when {
-            image != null -> CoverImage(image)
-            art != null -> DrawnCover(art.tint)
+    Box(modifier) {
+        ArtFrame(Modifier.fillMaxSize(), corner) {
+            val image = sharp ?: art?.image
+            when {
+                image != null -> CoverImage(image)
+                art != null -> DrawnCover(art.tint)
+            }
         }
+        if (song.audius != null) {
+            AudiusBadge(
+                36.dp,
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp),
+            )
+        }
+    }
+}
+
+/** The small cloud that marks a streamed song. */
+@Composable
+private fun AudiusBadge(size: Dp, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Icon(
+        painterResource(R.drawable.ic_cloud),
+        contentDescription = stringResource(R.string.from_audius),
+        tint = colors.primary,
+        modifier = modifier
+            .background(colors.surface, CircleShape)
+            .padding(size * 0.14f)
+            .size(size * 0.72f),
+    )
+}
+
+@Composable
+fun ArtistPicture(artist: AudiusArtist, modifier: Modifier = Modifier) {
+    var image by remember(artist.id) { mutableStateOf(ArtCache.artist(artist.id)) }
+    LaunchedEffect(artist.id) {
+        if (image == null) image = ArtCache.loadArtist(artist)
+    }
+    Box(
+        modifier
+            .clip(CircleShape)
+            .background(LocalSky.current.cloud.copy(alpha = 0.10f)),
+    ) {
+        val picture = image
+        if (picture != null) CoverImage(picture) else DrawnCover(coverTint(artist.id.hashCode().toLong()))
     }
 }
 

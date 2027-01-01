@@ -26,3 +26,13 @@ fun unshuffledIndices(originalOrders: List<Int?>): List<Int> {
     // sortedBy is stable, so songs sharing a key keep their current order.
     return keys.indices.sortedBy { keys[it] }
 }
+
+/**
+ * The next song to try after the one at [current] failed, or null to stop. [phoneOnly] leaves out
+ * Audius songs, for when the internet is the problem.
+ */
+fun nextToTry(songIds: List<Long>, current: Int, wrap: Boolean, phoneOnly: Boolean): Int? {
+    val after = (current + 1..songIds.lastIndex).toList()
+    val before = if (wrap) (0 until current).toList() else emptyList()
+    return (after + before).firstOrNull { !phoneOnly || !isAudius(songIds[it]) }
+}

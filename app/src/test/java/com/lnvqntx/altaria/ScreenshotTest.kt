@@ -44,12 +44,25 @@ class ScreenshotTest : PhoneTest() {
         )
         // The simulator crashes if its image decoder is first used by several threads at once.
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(FakeMediaStore.covers.getValue(1)))
+        val names = listOf("Night Ferry", "Slow Aurora", "Glass Harbor", "Paper Moons", "Low Tide")
+        FakeAudius.tracks = (1..40).map {
+            FakeAudius.track("t$it", names[it % 5], FakeAudius.artists[it % 2])
+        }
+        FakeAudius.covers = mapOf(
+            "t1" to cover(0xFF1B3A6B, 0xFF62C6E8),
+            "t2" to cover(0xFFF4A261, 0xFF7B2D5B),
+            "t4" to cover(0xFF87E0C0, 0xFF2A6F97),
+            "artA" to cover(0xFFF6D365, 0xFFE76F51),
+        )
         runBlocking {
             AltariaDatabase.get(app).library().apply {
                 for (id in listOf(2L, 3L, 6L, 9L)) toggleLike(id)
                 val mix = createPlaylist(Playlist(name = "Falling asleep"))
                 for (id in listOf(4L, 2L, 8L, 1L)) addToPlaylist(mix, id)
                 createPlaylist(Playlist(name = "Train rides"))
+                val stream = Audius.songs(listOf("t2")).single()
+                toggleLike(stream)
+                addToPlaylist(mix, stream)
             }
         }
     }
@@ -130,12 +143,30 @@ class ScreenshotTest : PhoneTest() {
             compose.onNodeWithContentDescription("Settings").performClick()
             save("settings")
             compose.onNodeWithContentDescription("Back").performClick()
+            compose.onNodeWithText("Discover").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Slow Aurora").fetchSemanticsNodes().isNotEmpty() }
+            save("discover")
+            scenario.onActivity { it.discover().search("o") }
+            waitForText("Artists")
+            save("search")
+            compose.onNodeWithText("Nova Lune").performClick()
+            waitForText("@arta")
+            save("artist")
+            compose.onNodeWithContentDescription("Back").performClick()
+            FakeAudius.isDown = true
+            scenario.onActivity { it.discover().search("offline") }
+            waitForText("Try again")
+            save("problem")
+            FakeAudius.isDown = false
             compose.onAllNodesWithText("Drift").onLast().performClick()
             waitForDescription("Close full-screen player")
             save("player")
             player.seekTo(9, 0)
             settle()
             save("player-no-art")
+            player.setMediaItem(runBlocking { Audius.songs(listOf("t2")) }.single().toMediaItem())
+            settle()
+            save("player-audius")
         }
     }
 
