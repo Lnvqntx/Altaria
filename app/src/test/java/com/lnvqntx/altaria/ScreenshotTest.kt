@@ -3,6 +3,7 @@ package com.lnvqntx.altaria
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
@@ -42,6 +43,8 @@ class ScreenshotTest : PhoneTest() {
             4L to cover(0xFF2FB98E, 0xFF124559),
             6L to cover(0xFF9B5DE5, 0xFFF15BB5),
         )
+        // The simulator crashes if its image decoder is first used by several threads at once.
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(FakeMediaStore.covers.getValue(1)))
         runBlocking {
             AltariaDatabase.get(app).library().apply {
                 for (id in listOf(2L, 3L, 6L, 9L)) toggleLike(id)
@@ -108,6 +111,7 @@ class ScreenshotTest : PhoneTest() {
             fun save(name: String) = scenario.save("${theme.name.lowercase()}-$name")
             waitForDescription("Queue")
             waitForText("Blue Hour")
+            scenario.onActivity { println("DBG act " + androidx.lifecycle.ViewModelProvider(it)[LibraryViewModel::class.java].theme + " " + it) }
             save("songs")
             compose.onNodeWithText("Search title or artist").performTextInput("zzz")
             waitForText("No songs match your search.")
