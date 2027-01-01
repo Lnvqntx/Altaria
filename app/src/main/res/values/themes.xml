@@ -1,9 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="night_sky">#0B1630</color>
+    <color name="night_sky">#10234A</color>
+    <color name="warm_night">#2C1D15</color>
     <color name="icon_sky">#4FA8E8</color>
 
     <style name="Theme.Altaria" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/night_sky</item>
+    </style>
+
+    <style name="Theme.Altaria.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/night_sky</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_cloud_note</item>
+        <item name="postSplashScreenTheme">@style/Theme.Altaria</item>
+    </style>
+
+    <style name="Theme.Altaria.Splash.Shiny">
+        <item name="windowSplashScreenBackground">@color/warm_night</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_cloud_note_gold</item>
     </style>
 </resources>

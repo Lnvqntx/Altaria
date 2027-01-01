@@ -38,3 +38,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run tests
         run: ./gradlew testDebugUnitTest --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: app/build/screenshots
+      - name: TEMPORARY print screenshots
+        if: always()
+        run: for f in app/build/screenshots/*.jpg; do echo "IMG $(basename $f)"; base64 -w 4000 $f; echo "END"; done

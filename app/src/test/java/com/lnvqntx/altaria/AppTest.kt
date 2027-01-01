@@ -1,116 +1,27 @@
 package com.lnvqntx.altaria
 
-import android.app.Application
-import android.content.ComponentName
-import android.content.ContentProvider
-import android.content.ContentValues
-import android.content.Intent
-import android.database.Cursor
-import android.database.MatrixCursor
-import android.net.Uri
+import android.content.Context
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.media3.common.Player
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.time.Duration
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.android.controller.ServiceController
-import org.robolectric.annotation.Config
 
-/** Runs the real app and service against a pretend phone with four songs. */
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [34], qualifiers = "w400dp-h900dp")
-class AppTest {
-    @get:Rule
-    val compose = createEmptyComposeRule()
-
-    private val app = ApplicationProvider.getApplicationContext<Application>()
-    private var service: ServiceController<PlaybackService>? = null
-    private var controller: MediaController? = null
-
-    @Before
-    fun setUp() {
-        FakeMediaStore.ids = listOf(1, 2, 3, 4)
-        Robolectric.buildContentProvider(FakeMediaStore::class.java).create("media")
-        shadowOf(app).grantPermissions(AudioPermission)
-        // Opening it takes a while the first time, which would outlast the waits below.
-        AltariaDatabase.get(app).openHelper.writableDatabase
-        startService()
-    }
-
-    @After
-    fun tearDown() {
-        stopService()
-        AltariaDatabase.closeForTest()
-    }
-
-    private fun startService() {
-        val started = Robolectric.buildService(PlaybackService::class.java).create()
-        service = started
-        val name = ComponentName(app, PlaybackService::class.java)
-        val intent = Intent("androidx.media3.session.MediaSessionService").setComponent(name)
-        shadowOf(app).setComponentNameAndServiceForBindService(name, started.get().onBind(intent))
-        settle()
-    }
-
-    private fun stopService() {
-        controller?.release()
-        controller = null
-        service?.destroy()
-        service = null
-        settle()
-    }
-
-    private fun connect(): MediaController {
-        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
-        val future = MediaController.Builder(app, token).buildAsync()
-        waitFor { future.isDone }
-        return future.get().also { controller = it }
-    }
-
-    /** Lets background work, and the delayed save, finish. */
-    private fun settle() {
-        repeat(20) {
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
-            Thread.sleep(20)
-        }
-    }
-
-    private fun waitFor(condition: () -> Boolean) {
-        repeat(200) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (condition()) return
-            Thread.sleep(20)
-        }
-        throw AssertionError("Timed out")
-    }
-
+class AppTest : PhoneTest() {
     private fun Player.ids() = List(mediaItemCount) { getMediaItemAt(it).mediaId }
-
-    private fun items(vararg ids: Long) =
-        ids.map { Song(it, "Song $it", "Artist", 60_000, 0, "/music").toMediaItem() }
 
     @Test
     fun queueIsRestoredPausedWithoutDeletedSongs() {
@@ -191,16 +102,6 @@ class AppTest {
         assertEquals(emptyList<Long>(), dao.playlistSongIds(id))
     }
 
-    private fun waitForText(text: String) = compose.waitUntil(10_000) {
-        shadowOf(Looper.getMainLooper()).idle()
-        compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-    }
-
-    private fun waitForNoText(text: String) = compose.waitUntil(10_000) {
-        shadowOf(Looper.getMainLooper()).idle()
-        compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()
-    }
-
     @Test
     fun searchLikePlaylistQueueAndFoldersWork() {
         // Not through the name dialog: Compose tests never go idle with a text field in a dialog.
@@ -234,6 +135,14 @@ class AppTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 compose.onAllNodesWithContentDescription("Queue").fetchSemanticsNodes().isNotEmpty()
             }
+            // Tapping the mini player opens the full-screen one, which hides the rest.
+            compose.onNodeWithContentDescription("Previous").assertIsDisplayed()
+            compose.onAllNodesWithText("Artist 2").onLast().performClick()
+            waitForDescription("Close full-screen player")
+            compose.onNodeWithContentDescription("Shuffle is off").performClick()
+            waitForDescription("Shuffle is on")
+            compose.onNodeWithContentDescription("Repeat is off").performClick()
+            waitForDescription("Repeat all")
             compose.onNodeWithContentDescription("Queue").performClick()
             waitForText("Queue")
             compose.onNodeWithContentDescription("Remove Song 2 from queue").performClick()
@@ -241,43 +150,17 @@ class AppTest {
 
             compose.onNodeWithText("Songs").performClick()
             waitForText("Song 1")
-            compose.onNodeWithContentDescription("Folders").performClick()
+            compose.onNodeWithContentDescription("Settings").performClick()
             waitForText("odd")
             compose.onAllNodesWithText("odd").onFirst().performClick()
+            compose.onNodeWithText("Shiny").performClick()
             compose.onNodeWithContentDescription("Back").performClick()
             waitForNoText("Song 1")
+            assertEquals(
+                "Shiny",
+                app.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("theme", null),
+            )
             compose.onNodeWithText("Song 2").assertIsDisplayed()
-        }
-    }
-
-    class FakeMediaStore : ContentProvider() {
-        override fun onCreate() = true
-
-        override fun query(
-            uri: Uri,
-            projection: Array<out String>?,
-            selection: String?,
-            selectionArgs: Array<out String>?,
-            sortOrder: String?,
-        ): Cursor = MatrixCursor(projection).apply {
-            for (id in ids) {
-                val folder = if (id % 2 == 0L) "even" else "odd"
-                addRow(arrayOf<Any>(id, "Song $id", "Artist $id", 60_000L, id, "/music/$folder/$id.mp3"))
-            }
-        }
-
-        override fun getType(uri: Uri): String? = null
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
-        override fun update(
-            uri: Uri,
-            values: ContentValues?,
-            selection: String?,
-            selectionArgs: Array<out String>?,
-        ) = 0
-
-        companion object {
-            var ids = emptyList<Long>()
         }
     }
 }
