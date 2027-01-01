@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Altaria</string>
+    <string name="permission_message">Altaria needs access to your audio files to show your songs.</string>
+    <string name="try_again">Try again</string>
+    <string name="open_settings">Open settings</string>
+    <string name="no_songs">No songs found on this phone.</string>
+    <string name="unknown_artist">Unknown artist</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+    <string name="seek">Song position</string>
 </resources>
