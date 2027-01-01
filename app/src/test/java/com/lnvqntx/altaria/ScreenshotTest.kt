@@ -101,6 +101,7 @@ class ScreenshotTest : PhoneTest() {
     private fun takeAll(theme: AppTheme) {
         app.getSharedPreferences("settings", Context.MODE_PRIVATE)
             .edit().putString("theme", theme.name).commit()
+        println("DBG set " + theme + " file " + app.getSharedPreferences("settings", Context.MODE_PRIVATE).all + " " + app.dataDir)
         val player = connect()
         player.setMediaItems(queue(), 3, 83_000)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

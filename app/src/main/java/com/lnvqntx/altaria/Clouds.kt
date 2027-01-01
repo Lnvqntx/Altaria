@@ -83,7 +83,8 @@ private class CloudLayer(
                 val across = puff / (PUFFS - 1f) * 2 - 1
                 val radius = cloudWidth * (0.30f - 0.16f * across * across) * (0.8f + random.nextFloat() * 0.4f)
                 val x = centre + across * cloudWidth * 0.42f
-                val y = base - radius * 0.4f
+                // The middle is heaped up, and the base stays nearly flat.
+                val y = base - radius * (0.35f + random.nextFloat() * 0.55f * (1 - across * across))
                 for (wrapped in listOf(x - TILE_PX, x, x + TILE_PX)) canvas.drawPuff(wrapped, y, radius)
             }
         }
@@ -94,8 +95,8 @@ private class CloudLayer(
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.shader = RadialGradient(
             x, y, radius,
-            intArrayOf(0x8CFFFFFF.toInt(), 0x50FFFFFF, 0x00FFFFFF),
-            floatArrayOf(0f, 0.5f, 1f),
+            intArrayOf(0xA0FFFFFF.toInt(), 0x78FFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP,
         )
         drawCircle(x, y, radius, paint)
@@ -108,9 +109,9 @@ private class CloudLayer(
 
 // The alphas stay low so text over the clouds is always easy to read.
 private val Layers = listOf(
-    CloudLayer(3, count = 5, width = 0.16f..0.26f, height = 0.10f..0.55f, alpha = 0.09f, dpPerSecond = 3f),
-    CloudLayer(11, count = 4, width = 0.30f..0.42f, height = 0.35f..0.85f, alpha = 0.11f, dpPerSecond = 7f),
-    CloudLayer(29, count = 3, width = 0.50f..0.70f, height = 0.88f..1.05f, alpha = 0.14f, dpPerSecond = 13f),
+    CloudLayer(3, count = 4, width = 0.14f..0.22f, height = 0.10f..0.55f, alpha = 0.09f, dpPerSecond = 3f),
+    CloudLayer(11, count = 4, width = 0.24f..0.34f, height = 0.35f..0.85f, alpha = 0.11f, dpPerSecond = 7f),
+    CloudLayer(29, count = 5, width = 0.40f..0.55f, height = 0.92f..1.04f, alpha = 0.12f, dpPerSecond = 13f),
 )
 
 private class Star(val x: Float, val y: Float, val radiusDp: Float, val alpha: Float)
@@ -200,7 +201,7 @@ fun rememberCloudTiles(): List<ImageBitmap> {
     return tiles
 }
 
-/** The night sky. [top] and [bottom] let the full-screen player tint it. */
+/** The night sky. The full-screen player tints it, and thins the clouds to keep text readable. */
 @Composable
 fun SkyBackground(
     tiles: List<ImageBitmap>,
@@ -209,6 +210,7 @@ fun SkyBackground(
     top: Color = LocalSky.current.top,
     middle: Color = LocalSky.current.middle,
     bottom: Color = LocalSky.current.bottom,
+    cloudStrength: Float = 1f,
 ) {
     val sky = LocalSky.current
     Box(
@@ -250,7 +252,7 @@ fun SkyBackground(
                         tile,
                         dstOffset = IntOffset(column * side, 0),
                         dstSize = IntSize(side, side),
-                        alpha = layer.alpha,
+                        alpha = layer.alpha * cloudStrength,
                         colorFilter = ColorFilter.tint(sky.cloud),
                     )
                 }

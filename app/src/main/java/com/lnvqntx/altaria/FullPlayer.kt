@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+const val PLAYER_CLOUD_STRENGTH = 0.65f
+
 private const val FLING_DP_PER_SECOND = 400
 
 /** How far the full-screen player is pulled up: 0 is closed, 1 fills the screen. */
@@ -153,6 +155,7 @@ fun FullPlayer(
             top = lerp(sky.top, tint, 0.55f),
             middle = lerp(sky.middle, tint, 0.65f),
             bottom = lerp(sky.bottom, tint, 0.30f),
+            cloudStrength = PLAYER_CLOUD_STRENGTH,
         )
         BoxWithConstraints(
             Modifier

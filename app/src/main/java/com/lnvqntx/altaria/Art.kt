@@ -29,17 +29,20 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.pow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 
 private const val SMALL_PX = 168
 private const val LARGE_PX = 1080
+private const val MAX_TINT_LUMINANCE = 0.07f
 private const val SMALL_CACHE_BYTES = 24 * 1024 * 1024
 
 /** A song's cover. [image] is null when its file has none. [tint] is its overall colour. */
@@ -138,8 +141,9 @@ private fun Bitmap.overallColor(): Color {
 
 /** Darkens a colour enough for light text on top of it. */
 fun Color.asNightTint(): Color {
-    val brightest = maxOf(red, green, blue)
-    val scale = if (brightest > 0.42f) 0.42f / brightest else 1f
+    val luminance = luminance()
+    if (luminance <= MAX_TINT_LUMINANCE) return this
+    val scale = (MAX_TINT_LUMINANCE / luminance).pow(1 / 2.2f)
     return Color(red * scale, green * scale, blue * scale)
 }
 
@@ -204,14 +208,18 @@ private fun CoverImage(image: ImageBitmap) {
 }
 
 // The app's own cloud and note, on a 108 by 108 grid. Same shapes as ic_cloud_note.xml.
-private val CloudShape = PathParser()
-    .parsePathString("M36,72 A12,12 0 0 1 34,48 A15,15 0 0 1 60,39 A13,13 0 0 1 77,50 A11.2,11.2 0 0 1 74,72 Z")
-    .toPath()
-private val NoteShape = PathParser()
-    .parsePathString(
-        "M53,46 L67,43 L67,61 A4.5,3.6 0 1 1 64,57.6 L64,49 L56,50.7 L56,64 A4.5,3.6 0 1 1 53,60.6 Z",
-    )
-    .toPath()
+private val CloudShape by lazy {
+    PathParser()
+        .parsePathString("M36,72 A12,12 0 0 1 34,48 A15,15 0 0 1 60,39 A13,13 0 0 1 77,50 A11.2,11.2 0 0 1 74,72 Z")
+        .toPath()
+}
+private val NoteShape by lazy {
+    PathParser()
+        .parsePathString(
+            "M53,46 L67,43 L67,61 A4.5,3.6 0 1 1 64,57.6 L64,49 L56,50.7 L56,64 A4.5,3.6 0 1 1 53,60.6 Z",
+        )
+        .toPath()
+}
 
 /** The cover for songs without one: a cloud with a note, in front of a sky of the song's colour. */
 @Composable

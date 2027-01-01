@@ -23,7 +23,7 @@ enum class AppTheme(@StringRes val label: Int, val sky: SkyColors, val colors: C
         sky = SkyColors(
             top = Color(0xFF081128),
             middle = Color(0xFF10234A),
-            bottom = Color(0xFF1A3A6C),
+            bottom = Color(0xFF152E5A),
             cloud = Color(0xFFDCEBFF),
             glow = Color(0xFF6EC1F5),
         ),
@@ -43,7 +43,7 @@ enum class AppTheme(@StringRes val label: Int, val sky: SkyColors, val colors: C
         sky = SkyColors(
             top = Color(0xFF17100D),
             middle = Color(0xFF2C1D15),
-            bottom = Color(0xFF4C331F),
+            bottom = Color(0xFF3F2A1A),
             cloud = Color(0xFFFBE3B5),
             glow = Color(0xFFF0C56B),
         ),
