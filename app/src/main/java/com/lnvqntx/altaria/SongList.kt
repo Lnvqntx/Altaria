@@ -50,13 +50,15 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /** What every song row needs, whichever list it is in. */
 class SongActions(
-    val currentId: String?,
+    val currentId: Long?,
     val likedIds: Set<Long>,
     val onPlay: (List<Song>, Int) -> Unit,
     val onLike: (Song) -> Unit,
     val onPlayNext: (Song) -> Unit,
     val onAddToQueue: (Song) -> Unit,
     val onAddToPlaylist: (Song) -> Unit,
+    val onViewArtist: (AudiusInfo) -> Unit,
+    val onViewOnAudius: (AudiusInfo) -> Unit,
 )
 
 @Composable
@@ -84,11 +86,11 @@ fun SongRow(
     TwoLineRow(
         title = song.title,
         subtitle = "${formatTime(song.durationMs)} · ${song.artist}",
-        isCurrent = song.id.toString() == actions.currentId,
+        isCurrent = song.id == actions.currentId,
         onClick = onClick,
         leading = {
             dragHandle()
-            RowArt(song.id)
+            RowArt(song)
         },
     ) {
         LikeButton(song.id in actions.likedIds, onClick = { actions.onLike(song) })
@@ -96,6 +98,10 @@ fun SongRow(
             MenuItem(R.string.play_next) { close(); actions.onPlayNext(song) }
             MenuItem(R.string.add_to_queue) { close(); actions.onAddToQueue(song) }
             MenuItem(R.string.add_to_playlist) { close(); actions.onAddToPlaylist(song) }
+            song.audius?.let { audius ->
+                MenuItem(R.string.view_artist) { close(); actions.onViewArtist(audius) }
+                MenuItem(R.string.view_on_audius) { close(); actions.onViewOnAudius(audius) }
+            }
             if (onRemove != null) {
                 MenuItem(R.string.remove_from_playlist) { close(); onRemove() }
             }
@@ -105,9 +111,9 @@ fun SongRow(
 
 /** A cover sized for the start of a row. */
 @Composable
-fun RowArt(songId: Long) {
+fun RowArt(song: Song) {
     SongArt(
-        songId,
+        song,
         Modifier
             .padding(start = 8.dp)
             .size(48.dp),
@@ -232,13 +238,26 @@ fun AppIcon(@DrawableRes icon: Int, description: String?) {
 /** An empty screen: a faint cloud with [text] under it, and room for a button. */
 @Composable
 fun CloudMessage(text: String, button: @Composable () -> Unit = {}) {
+    CloudNotice(
+        text,
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        button,
+    )
+}
+
+/** The same, but only as tall as it needs to be, for inside a list. */
+@Composable
+fun CloudNotice(
+    text: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    button: @Composable () -> Unit = {},
+) {
     val cloud = LocalSky.current.cloud
     val note = LocalSky.current.middle
     Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(32.dp),
+        modifier.padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
     ) {

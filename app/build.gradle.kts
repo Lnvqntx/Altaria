@@ -15,7 +15,7 @@ android {
         targetSdk = 35
         // CI passes its run number so every build counts as an update.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.4.0"
+        versionName = "0.5.0"
     }
 
     signingConfigs {

@@ -1,5 +1,6 @@
 package com.lnvqntx.altaria
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
@@ -29,12 +30,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,18 +61,24 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.PlaybackException
+import kotlinx.coroutines.delay
 
 private enum class Tab(@StringRes val label: Int, @DrawableRes val icon: Int) {
     Songs(R.string.songs, R.drawable.ic_note),
+    Discover(R.string.discover, R.drawable.ic_cloud),
     Liked(R.string.liked, R.drawable.ic_favorite),
     Playlists(R.string.playlists, R.drawable.ic_list),
 }
+
+private const val PROBLEM_DELAY_MS = 400L
 
 /** Screens that cover the tabs until closed. */
 private enum class Overlay { Queue, Settings }
 
 class MainActivity : ComponentActivity() {
     private val library: LibraryViewModel by viewModels()
+    private val discover: DiscoverViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -107,6 +120,14 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun openOnAudius(audius: AudiusInfo) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Audius.pageUri(audius)))
+        } catch (_: ActivityNotFoundException) {
+            toast(getString(R.string.no_browser))
+        }
+    }
+
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     @Composable
@@ -132,7 +153,8 @@ class MainActivity : ComponentActivity() {
         // Runs on every return to the app, so it notices a change made in settings and new files.
         LifecycleStartEffect(Unit) {
             granted = hasAudioPermission()
-            if (granted) library.load()
+            if (granted) library.load() else library.withoutPhoneSongs()
+            library.checkAudiusSongs()
             onStopOrDispose { }
         }
 
@@ -141,27 +163,35 @@ class MainActivity : ComponentActivity() {
 
         var tab by rememberSaveable { mutableStateOf(Tab.Songs) }
         var playlistId by rememberSaveable { mutableStateOf<Long?>(null) }
+        var artistId by rememberSaveable { mutableStateOf<String?>(null) }
         var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
         var addingToPlaylist by remember { mutableStateOf<Song?>(null) }
 
         BackHandler(tab == Tab.Playlists && playlistId != null) { playlistId = null }
+        BackHandler(tab == Tab.Discover && artistId != null) { artistId = null }
         BackHandler(overlay != null) { overlay = null }
 
         val sheet = rememberPlayerSheetState()
-        val songId = player?.songId?.toLongOrNull()
+        val song = player?.song
+        val onViewArtist = { audius: AudiusInfo ->
+            artistId = audius.artistId
+            tab = Tab.Discover
+            overlay = null
+            sheet.close()
+        }
         val onQueue = {
             overlay = if (overlay == Overlay.Queue && !sheet.isOpen) null else Overlay.Queue
             sheet.close()
         }
-        BackHandler(sheet.isOpen && songId != null) { sheet.close() }
+        BackHandler(sheet.isOpen && song != null) { sheet.close() }
         // An emptied queue leaves nothing to show.
-        LaunchedEffect(player, songId) {
-            if (player != null && songId == null) sheet.close()
+        LaunchedEffect(player, song) {
+            if (player != null && song == null) sheet.close()
         }
 
         val tiles = rememberCloudTiles()
         val drift = rememberCloudDrift()
-        val covered = sheet.coversScreen && songId != null
+        val covered = sheet.coversScreen && song != null
 
         Box(
             Modifier
@@ -178,12 +208,12 @@ class MainActivity : ComponentActivity() {
                 contentColor = MaterialTheme.colorScheme.onBackground,
                 bottomBar = {
                     Column {
-                        if (player != null && songId != null) {
+                        if (player != null && song != null) {
                             MiniPlayer(
                                 state = player,
-                                songId = songId,
-                                liked = songId in likedIds,
-                                onLike = { library.toggleLike(songId) },
+                                song = song,
+                                liked = song.id in likedIds,
+                                onLike = { library.toggleLike(song) },
                                 onQueue = onQueue,
                                 sheet = sheet,
                             )
@@ -194,7 +224,10 @@ class MainActivity : ComponentActivity() {
                                     selected = item == tab,
                                     onClick = {
                                         // Tapping the open tab again goes back to its first screen.
-                                        if (item == tab && overlay == null) playlistId = null
+                                        if (item == tab && overlay == null) {
+                                            playlistId = null
+                                            artistId = null
+                                        }
                                         overlay = null
                                         tab = item
                                     },
@@ -214,7 +247,7 @@ class MainActivity : ComponentActivity() {
                         .imePadding(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (!granted) {
+                    if (!granted && tab == Tab.Songs && overlay == null) {
                         PermissionMessage(
                             canAskAgain = canAskAgain,
                             onTryAgain = { askPermission.launch(AudioPermission) },
@@ -223,10 +256,10 @@ class MainActivity : ComponentActivity() {
                         return@Box
                     }
                     val actions = SongActions(
-                        currentId = player?.songId,
+                        currentId = song?.id,
                         likedIds = likedIds,
                         onPlay = { songs, index -> player?.play(songs, index) },
-                        onLike = { library.toggleLike(it.id) },
+                        onLike = { library.toggleLike(it) },
                         onPlayNext = { song ->
                             player?.let {
                                 it.playNext(song)
@@ -240,8 +273,11 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onAddToPlaylist = { addingToPlaylist = it },
+                        onViewArtist = onViewArtist,
+                        onViewOnAudius = ::openOnAudius,
                     )
                     val openPlaylist = playlistId
+                    val openArtist = artistId
                     // Keeps each screen's scroll position while another one is open.
                     val screens = rememberSaveableStateHolder()
                     when {
@@ -256,12 +292,26 @@ class MainActivity : ComponentActivity() {
                                     onBack = { playlistId = null },
                                 )
                             }
+                        tab == Tab.Discover && openArtist != null ->
+                            screens.SaveableStateProvider("artist $openArtist") {
+                                ArtistScreen(
+                                    discover,
+                                    openArtist,
+                                    actions,
+                                    onBack = { artistId = null },
+                                )
+                            }
                         else -> screens.SaveableStateProvider(tab.name) {
                             when (tab) {
                                 Tab.Songs -> SongsScreen(
                                     library,
                                     actions,
                                     onSettings = { overlay = Overlay.Settings },
+                                )
+                                Tab.Discover -> DiscoverScreen(
+                                    discover,
+                                    actions,
+                                    onArtist = { artistId = it },
                                 )
                                 Tab.Liked -> LikedScreen(library, actions)
                                 Tab.Playlists -> PlaylistsScreen(library, onOpen = { playlistId = it })
@@ -272,21 +322,70 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (player != null && songId != null && sheet.isVisible) {
+        if (player != null && song != null && sheet.isVisible) {
             FullPlayer(
                 state = player,
-                songId = songId,
-                liked = songId in likedIds,
-                onLike = { library.toggleLike(songId) },
+                song = song,
+                liked = song.id in likedIds,
+                onLike = { library.toggleLike(song) },
                 onQueue = onQueue,
+                onViewArtist = onViewArtist,
+                onViewOnAudius = ::openOnAudius,
                 sheet = sheet,
                 tiles = tiles,
                 drift = drift,
             )
         }
 
+        PlaybackProblem(player)
+
         addingToPlaylist?.let { song ->
             AddToPlaylist(song, onDone = { addingToPlaylist = null })
+        }
+    }
+
+    /** Says why the music stopped, over whichever screen is open. */
+    @Composable
+    private fun PlaybackProblem(player: PlayerState?) {
+        val messages = remember { SnackbarHostState() }
+        val error = player?.error
+        LaunchedEffect(player, error) {
+            if (player == null || error == null) return@LaunchedEffect
+            // Not worth a message when the next song starts right away.
+            delay(PROBLEM_DELAY_MS)
+            val message = when {
+                player.song?.audius == null -> R.string.cannot_play
+                !isOnline(this@MainActivity) -> R.string.offline
+                !mayStream(this@MainActivity) -> R.string.needs_wifi
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                    R.string.audius_down
+                else -> R.string.cannot_stream
+            }
+            val answer = messages.showSnackbar(
+                getString(message),
+                actionLabel = getString(R.string.try_again),
+                withDismissAction = true,
+                duration = SnackbarDuration.Indefinite,
+            )
+            if (answer == SnackbarResult.ActionPerformed) player.retry()
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .safeDrawingPadding(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            SnackbarHost(messages) {
+                Snackbar(
+                    it,
+                    shape = MenuShape,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    actionColor = MaterialTheme.colorScheme.primary,
+                    dismissActionContentColor = MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
     }
 

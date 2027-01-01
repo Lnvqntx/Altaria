@@ -164,7 +164,7 @@ private val PlayToPause = listOf(
 @Composable
 fun SeekBar(state: PlayerState, modifier: Modifier = Modifier, times: @Composable (Long) -> Unit = {}) {
     // While a finger is on the slider it shows the finger's position, not the song's.
-    var dragged by remember(state.songId) { mutableStateOf<Float?>(null) }
+    var dragged by remember(state.song?.id) { mutableStateOf<Float?>(null) }
     val duration = state.durationMs.coerceAtLeast(1).toFloat()
     val position = (dragged ?: state.positionMs.toFloat()).coerceIn(0f, duration)
     val label = stringResource(R.string.seek)

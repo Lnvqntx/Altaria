@@ -13,9 +13,12 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-// Songs are stored by MediaStore id. Rows whose file is gone are left alone and simply not
+// Songs are stored by their id in the app: a MediaStore id, or a negative one for Audius.
+// Rows whose file is gone are left alone and simply not
 // shown, so songs on an SD card come back with their likes when the card does.
 
 @Entity(tableName = "liked_songs")
@@ -40,6 +43,39 @@ data class PlaylistSong(val playlistId: Long, val songId: Long, val position: In
 
 @Entity(tableName = "hidden_folders")
 data class HiddenFolder(@PrimaryKey val path: String)
+
+/**
+ * The details of each Audius song that is liked, in a playlist or in the queue, so that they can
+ * be shown without internet. Phone songs get theirs from MediaStore.
+ */
+@Entity(tableName = "audius_songs")
+data class AudiusSong(
+    @PrimaryKey val songId: Long,
+    val title: String,
+    val artist: String,
+    val artistId: String,
+    val durationMs: Long,
+    /** One web address per line. */
+    val covers: String,
+    val permalink: String,
+    /** False once Audius says the song is gone or locked. It is hidden, and can come back. */
+    val available: Boolean,
+) {
+    fun toSong() = Song(
+        id = songId,
+        title = title,
+        artist = artist,
+        durationMs = durationMs,
+        addedAt = 0,
+        folder = "",
+        audius = AudiusInfo(artistId, covers.lines().filter(String::isNotEmpty), permalink),
+    )
+}
+
+/** Null for a phone song. */
+fun Song.toAudiusSong(): AudiusSong? = audius?.let {
+    AudiusSong(id, title, artist, it.artistId, durationMs, it.covers.joinToString("\n"), it.permalink, true)
+}
 
 /** [originalOrder] is the song's place before shuffling; see [QueueTag]. */
 @Entity(tableName = "queue_songs")
@@ -71,6 +107,32 @@ interface LibraryDao {
         if (unlike(songId) == 0) like(LikedSong(songId, System.currentTimeMillis()))
     }
 
+    /** Also keeps the details of an Audius song. */
+    @Transaction
+    suspend fun toggleLike(song: Song) {
+        song.toAudiusSong()?.let { saveAudiusSong(it) }
+        toggleLike(song.id)
+    }
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveAudiusSong(song: AudiusSong)
+
+    @Query("SELECT * FROM audius_songs WHERE available")
+    fun audiusSongs(): Flow<List<AudiusSong>>
+
+    @Query("SELECT songId FROM audius_songs")
+    suspend fun audiusSongIds(): List<Long>
+
+    @Query("UPDATE audius_songs SET available = 0 WHERE songId = :songId")
+    suspend fun hideAudiusSong(songId: Long)
+
+    /** Stores what Audius now says about [asked]. Songs it left out can't be played any more. */
+    @Transaction
+    suspend fun updateAudiusSongs(asked: List<Long>, found: List<Song>) {
+        found.mapNotNull(Song::toAudiusSong).forEach { saveAudiusSong(it) }
+        (asked - found.map { it.id }.toSet()).forEach { hideAudiusSong(it) }
+    }
+
     @Query("SELECT * FROM playlists ORDER BY name COLLATE NOCASE")
     fun playlists(): Flow<List<Playlist>>
 
@@ -93,6 +155,13 @@ interface LibraryDao {
             "FROM playlist_songs WHERE playlistId = :playlistId",
     )
     suspend fun addToPlaylist(playlistId: Long, songId: Long)
+
+    /** Also keeps the details of an Audius song. */
+    @Transaction
+    suspend fun addToPlaylist(playlistId: Long, song: Song) {
+        song.toAudiusSong()?.let { saveAudiusSong(it) }
+        addToPlaylist(playlistId, song.id)
+    }
 
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun removeFromPlaylist(playlistId: Long, songId: Long)
@@ -142,14 +211,44 @@ interface QueueDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun setState(state: PlaybackState)
 
-    /** [songs] is null when only the state changed. */
+    @Query("SELECT * FROM audius_songs WHERE available")
+    fun audiusSongs(): List<AudiusSong>
+
+    /** Keeps what is there, so a song that was found to be gone does not come back. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun saveAudiusSongs(songs: List<AudiusSong>)
+
+    @Query(
+        "DELETE FROM audius_songs WHERE songId NOT IN (SELECT songId FROM liked_songs) " +
+            "AND songId NOT IN (SELECT songId FROM playlist_songs) " +
+            "AND songId NOT IN (SELECT songId FROM queue_songs)",
+    )
+    fun forgetUnusedAudiusSongs()
+
+    /** [songs] is null when only the state changed. [audius] has details for those on Audius. */
     @Transaction
-    fun save(state: PlaybackState, songs: List<QueueSong>?) {
+    fun save(state: PlaybackState, songs: List<QueueSong>?, audius: List<AudiusSong>) {
         if (songs != null) {
             clearSongs()
             insertSongs(songs)
+            saveAudiusSongs(audius)
+            forgetUnusedAudiusSongs()
         }
         setState(state)
+    }
+}
+
+const val DATABASE_NAME = "altaria.db"
+
+/** Only adds a table. Everything saved before stays as it is. */
+private val AddAudiusSongs = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `audius_songs` (`songId` INTEGER NOT NULL, " +
+                "`title` TEXT NOT NULL, `artist` TEXT NOT NULL, `artistId` TEXT NOT NULL, " +
+                "`durationMs` INTEGER NOT NULL, `covers` TEXT NOT NULL, " +
+                "`permalink` TEXT NOT NULL, `available` INTEGER NOT NULL, PRIMARY KEY(`songId`))",
+        )
     }
 }
 
@@ -162,8 +261,9 @@ interface QueueDao {
         HiddenFolder::class,
         QueueSong::class,
         PlaybackState::class,
+        AudiusSong::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AltariaDatabase : RoomDatabase() {
@@ -178,8 +278,8 @@ abstract class AltariaDatabase : RoomDatabase() {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 AltariaDatabase::class.java,
-                "altaria.db",
-            ).build().also { instance = it }
+                DATABASE_NAME,
+            ).addMigrations(AddAudiusSongs).build().also { instance = it }
         }
 
         /** Each test starts with an empty phone, so it needs a database of its own. */

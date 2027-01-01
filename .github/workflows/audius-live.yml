@@ -1,0 +1,47 @@
+# Asks the real Audius service the same things the app does. Problems show up as warnings here
+# and never fail the build, because they are not always caused by a change to the app.
+name: Audius live check
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - name: Check Audius
+        run: |
+          set +e
+          api=https://api.audius.co/v1
+          app=app_name=Altaria
+          check() { # name, path, jq condition
+            if curl -sS -m 25 --retry 2 -o answer.json "$api/$2" && jq -e "$3" answer.json > /dev/null
+            then echo "OK: $1"
+            else echo "::warning::Audius: $1 did not work"; head -c 500 answer.json; echo
+            fi
+          }
+          song='.id and .title and .duration and .permalink and .user.id and .user.name and .artwork["480x480"] and (.access | has("stream")) and has("is_stream_gated")'
+          check trending "tracks/trending?limit=30&offset=0&$app" ".data | length == 30 and (.[0] | $song)"
+          id=$(jq -r '.data[0].id' answer.json)
+          artist=$(jq -r '.data[0].user.id' answer.json)
+          page=$(jq -r '.data[0].permalink' answer.json)
+          check "second page" "tracks/trending?limit=30&offset=30&$app" '.data | length == 30'
+          check genre "tracks/trending?genre=R%26B%2FSoul&limit=30&offset=0&$app" '.data | length > 0 and all(.genre == "R&B/Soul")'
+          check "song search" "tracks/search?query=rain&limit=30&offset=0&$app" ".data | length > 0 and (.[0] | $song)"
+          check "artist search" "users/search?query=rain&limit=30&offset=0&$app" '.data | length > 0 and (.[0] | .id and .name and .handle)'
+          check artist "users/$artist?$app" '.data.name'
+          check "artist songs" "users/$artist/tracks?limit=30&offset=0&$app" '.data | length > 0'
+          check "songs by id" "tracks?id=$id&$app" '.data | length == 1'
+          type=$(curl -sSL -m 40 -r 0-9999 -o song -w '%{http_code} %{content_type}' "$api/tracks/$id/stream?$app")
+          case "$type" in
+            "206 audio/"*) echo "OK: stream" ;;
+            *) echo "::warning::Audius: streaming answered $type" ;;
+          esac
+          status=$(curl -sS -m 25 -o /dev/null -w '%{http_code}' "https://audius.co$page")
+          [ "$status" = 200 ] && echo "OK: song page" || echo "::warning::Audius: the song page answered $status"

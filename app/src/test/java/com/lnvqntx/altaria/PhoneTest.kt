@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -34,6 +36,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowNetworkCapabilities
 
 /** The real app and service on a pretend phone with a few songs. */
 @RunWith(AndroidJUnit4::class)
@@ -51,6 +54,8 @@ abstract class PhoneTest {
     fun setUp() {
         FakeMediaStore.ids = listOf(1, 2, 3, 4)
         Robolectric.buildContentProvider(FakeMediaStore::class.java).create("media")
+        FakeAudius.install()
+        connectTo(NetworkCapabilities.TRANSPORT_CELLULAR)
         shadowOf(app).grantPermissions(AudioPermission)
         // Opening it takes a while the first time, which would outlast the waits below.
         AltariaDatabase.get(app).openHelper.writableDatabase
@@ -62,6 +67,15 @@ abstract class PhoneTest {
         stopService()
         AltariaDatabase.closeForTest()
         ArtCache.clear()
+        Audius.fetch = Audius::download
+    }
+
+    protected fun connectTo(transport: Int) {
+        val manager = app.getSystemService(ConnectivityManager::class.java)
+        val network = ShadowNetworkCapabilities.newInstance()
+        shadowOf(network).addTransportType(transport)
+        shadowOf(network).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowOf(manager).setNetworkCapabilities(manager.activeNetwork, network)
     }
 
     protected fun startService() {
@@ -108,10 +122,13 @@ abstract class PhoneTest {
     protected fun items(vararg ids: Long) =
         ids.map { Song(it, "Song $it", "Artist", 60_000, 0, "/music").toMediaItem() }
 
+    protected fun MainActivity.discover() = ViewModelProvider(this)[DiscoverViewModel::class.java]
+
     protected fun MainActivity.library() = ViewModelProvider(this)[LibraryViewModel::class.java]
 
     protected fun waitForText(text: String) = compose.waitUntil(10_000) {
-        shadowOf(Looper.getMainLooper()).idle()
+        // Moves the clock too, for things that happen after a pause.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     }
 

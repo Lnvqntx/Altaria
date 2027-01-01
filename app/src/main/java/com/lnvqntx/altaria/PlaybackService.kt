@@ -2,6 +2,7 @@ package com.lnvqntx.altaria
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteException
 import android.util.Log
@@ -13,12 +14,18 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +78,16 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
+        val http = DefaultHttpDataSource.Factory().setUserAgent("Altaria")
+        // Checked every time the phone is about to fetch more of a song.
+        val gatedHttp = ResolvingDataSource.Factory(http) { request ->
+            if (!mayStream(this)) throw WifiOnlyException()
+            request
+        }
         player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(DefaultDataSource.Factory(this, gatedHttp)),
+            )
             // Audio focus: pauses for calls and resumes after them.
             .setAudioAttributes(audioAttributes, true)
             // Pauses when headphones disconnect.
@@ -83,6 +99,8 @@ class PlaybackService : MediaSessionService() {
         player.addListener(SkipUnplayable(player))
         player.addListener(ShuffleQueue())
         player.addListener(SaveChanges())
+        player.addListener(KeepAwake(player))
+        settingsOf(this).registerOnSharedPreferenceChangeListener(wifiOnlyListener)
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -99,7 +117,18 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    /** Switching "Wi-Fi only" on stops a song that is streaming over mobile data. */
+    private val wifiOnlyListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            val streaming = player.currentMediaItem?.mediaId?.toLongOrNull()?.let(::isAudius) == true
+            if (key == SETTING_WIFI_ONLY && streaming && !mayStream(this)) {
+                player.pause()
+                player.stop()
+            }
+        }
+
     override fun onDestroy() {
+        settingsOf(this).unregisterOnSharedPreferenceChangeListener(wifiOnlyListener)
         save()
         scope.cancel()
         session?.run {
@@ -114,11 +143,19 @@ class PlaybackService : MediaSessionService() {
     private suspend fun restore() {
         val dao = AltariaDatabase.get(this).queue()
         val (state, savedSongs) = withContext(saveDispatcher) { dao.state() to dao.songs() }
+        val hasPhoneSongs = savedSongs.any { !isAudius(it.songId) }
         val canRead = checkSelfPermission(AudioPermission) == PackageManager.PERMISSION_GRANTED
-        val onPhone = if (savedSongs.isNotEmpty() && canRead) {
-            withContext(Dispatchers.IO) { querySongs(this@PlaybackService) }.associateBy { it.id }
-        } else {
+        // Without the permission, restoring only the Audius songs would lose the others for good.
+        val songs = if (hasPhoneSongs && !canRead) {
             emptyMap()
+        } else {
+            val audius = withContext(saveDispatcher) { dao.audiusSongs() }.map(AudiusSong::toSong)
+            val phone = if (hasPhoneSongs) {
+                withContext(Dispatchers.IO) { querySongs(this@PlaybackService) }
+            } else {
+                emptyList()
+            }
+            (phone + audius).associateBy { it.id }
         }
         if (state != null) {
             player.repeatMode = state.repeatMode
@@ -126,16 +163,16 @@ class PlaybackService : MediaSessionService() {
             // Lets ShuffleQueue see the empty queue, not the one below: that is shuffled already.
             yield()
             val items = savedSongs.mapNotNull { saved ->
-                onPhone[saved.songId]?.toMediaItem()?.playable(saved.originalOrder)
+                songs[saved.songId]?.toMediaItem()?.playable(saved.originalOrder)
             }
             // Something may have been played while this was loading; that wins.
             if (items.isNotEmpty() && player.mediaItemCount == 0) {
-                val before = savedSongs.take(state.queueIndex).count { it.songId in onPhone }
+                val before = savedSongs.take(state.queueIndex).count { it.songId in songs }
                 val current = savedSongs.getOrNull(state.queueIndex)?.songId
                 player.setMediaItems(
                     items,
                     before.coerceAtMost(items.lastIndex),
-                    if (current in onPhone) state.positionMs else 0,
+                    if (current in songs) state.positionMs else 0,
                 )
             }
         }
@@ -161,18 +198,20 @@ class PlaybackService : MediaSessionService() {
             shuffle = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
         )
+        val items = queueItems()
         val songs = if (queueChanged) {
-            queueItems().mapIndexed { index, item ->
+            items.mapIndexed { index, item ->
                 QueueSong(index, item.mediaId.toLong(), item.queueTag?.originalOrder)
             }
         } else {
             null
         }
+        val audius = if (queueChanged) items.mapNotNull { it.toSong()?.toAudiusSong() } else emptyList()
         queueChanged = false
         val dao = AltariaDatabase.get(this).queue()
         saveScope.launch {
             try {
-                dao.save(state, songs)
+                dao.save(state, songs, audius.distinctBy { it.songId })
             } catch (e: SQLiteException) {
                 // Such as a full disk. Not worth stopping the music for.
                 Log.w("Altaria", "Could not save the queue", e)
@@ -257,7 +296,19 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** A broken or deleted file moves on to the next song instead of stopping the music. */
+    /** Keeps the processor awake with the screen locked, and Wi-Fi too while streaming. */
+    private class KeepAwake(private val player: ExoPlayer) : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val streaming = mediaItem?.mediaId?.toLongOrNull()?.let(::isAudius) == true
+            player.setWakeMode(if (streaming) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+        }
+    }
+
+    /**
+     * A broken or deleted song moves on to the next one instead of stopping the music. When it is
+     * the internet that is missing, other Audius songs would fail too, so only a phone song will
+     * do. Without one, playback waits where it is for the listener to try again.
+     */
     private class SkipUnplayable(private val player: Player) : Player.Listener {
         private var failures = 0
 
@@ -268,8 +319,18 @@ class PlaybackService : MediaSessionService() {
         override fun onPlayerError(error: PlaybackException) {
             failures++
             // Repeat all would otherwise go round forever when no file can be played.
-            if (failures < player.mediaItemCount && player.hasNextMediaItem()) {
-                player.seekToNextMediaItem()
+            val songIds = List(player.mediaItemCount) {
+                player.getMediaItemAt(it).mediaId.toLongOrNull() ?: 0
+            }
+            val current = player.currentMediaItemIndex
+            val next = nextToTry(
+                songIds,
+                current,
+                wrap = player.repeatMode == Player.REPEAT_MODE_ALL,
+                phoneOnly = isAudius(songIds.getOrElse(current) { 0 }) && error.isConnectionProblem(),
+            )
+            if (failures < songIds.size && next != null) {
+                player.seekToDefaultPosition(next)
                 player.prepare()
             } else {
                 failures = 0
@@ -318,6 +379,26 @@ class PlaybackService : MediaSessionService() {
             }
             return Futures.immediateFuture(result(mediaItems.map { it.playable(null) }))
         }
+    }
+}
+
+/** Counts as a missing file, which the player does not waste time trying again. */
+private class WifiOnlyException : FileNotFoundException("Streaming is set to Wi-Fi only")
+
+/** True when nothing is wrong with the song itself. */
+@OptIn(UnstableApi::class)
+private fun PlaybackException.isConnectionProblem(): Boolean {
+    if (
+        errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+    ) {
+        return true
+    }
+    return generateSequence<Throwable>(this) { it.cause }.any {
+        it is WifiOnlyException ||
+            // Audius itself is in trouble, or wants fewer requests.
+            (it is HttpDataSource.InvalidResponseCodeException &&
+                (it.responseCode >= 500 || it.responseCode == 429))
     }
 }
 
