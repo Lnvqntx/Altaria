@@ -1,5 +1,6 @@
 package com.lnvqntx.altaria
 
+import android.net.NetworkCapabilities
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -15,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -187,6 +189,15 @@ class AudiusTest : PhoneTest() {
             compose.onNodeWithText("Songs").performClick()
             waitForText("Song 1")
         }
+    }
+
+    @Test
+    fun wifiOnlyDependsOnTheConnection() {
+        assertTrue(mayStream(app))
+        settingsOf(app).edit().putBoolean(SETTING_WIFI_ONLY, true).commit()
+        assertFalse(mayStream(app))
+        connectTo(NetworkCapabilities.TRANSPORT_WIFI)
+        assertTrue(mayStream(app))
     }
 
     /** The pretend phone is on mobile data. */

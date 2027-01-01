@@ -45,4 +45,4 @@ jobs:
           path: app/build/screenshots
       - if: always()
         run: |
-          for f in app/build/screenshots/*.jpg; do convert "$f" -resize 50% -quality 70 "$f" || true; echo "IMG $f"; base64 "$f"; echo END; done
+          for f in app/build/screenshots/*.jpg; do convert "$f" -resize 50% -quality 70 "$f" || true; echo "IMG $f"; base64 -w 3000 "$f"; echo; echo END; done

@@ -4,8 +4,10 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,8 +37,11 @@ class MigrationTest {
         assertEquals(listOf("Mix"), library.playlists().first().map { it.name })
         assertEquals(listOf(13L, 11L), library.playlistSongIds(1))
         assertEquals(listOf("/music/hidden"), library.hiddenFolders().first())
-        assertEquals(listOf(11L, 13L), database.queue().songs().map { it.songId })
-        assertEquals(42_000L, database.queue().state()?.positionMs)
+        val (songs, state) = withContext(Dispatchers.IO) {
+            database.queue().songs() to database.queue().state()
+        }
+        assertEquals(listOf(11L, 13L), songs.map { it.songId })
+        assertEquals(42_000L, state?.positionMs)
         assertTrue(library.audiusSongs().first().isEmpty())
     }
 
