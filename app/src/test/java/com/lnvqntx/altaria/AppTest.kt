@@ -54,6 +54,8 @@ class AppTest {
         FakeMediaStore.ids = listOf(1, 2, 3, 4)
         Robolectric.buildContentProvider(FakeMediaStore::class.java).create("media")
         shadowOf(app).grantPermissions(AudioPermission)
+        // Opening it takes a while the first time, which would outlast the waits below.
+        AltariaDatabase.get(app).openHelper.writableDatabase
         startService()
     }
 

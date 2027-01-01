@@ -30,6 +30,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 private const val SAVE_DELAY_MS = 300L
 private const val SAVE_INTERVAL_MS = 5_000L
@@ -41,7 +42,10 @@ private const val SAVE_INTERVAL_MS = 5_000L
 private val saveDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 private val saveScope = CoroutineScope(SupervisorJob() + saveDispatcher)
 
-/** Kept on each queue item. [originalOrder] is its place before shuffling, if it had one. */
+/**
+ * Kept on each queue item. [originalOrder] is its place before shuffling. It is null when the
+ * queue is not shuffled, and for songs added since it was.
+ */
 private class QueueTag(var originalOrder: Int?)
 
 /**
@@ -117,9 +121,10 @@ class PlaybackService : MediaSessionService() {
             emptyMap()
         }
         if (state != null) {
-            // Before the queue, which was saved in its shuffled order already.
             player.repeatMode = state.repeatMode
             player.shuffleModeEnabled = state.shuffle
+            // Lets ShuffleQueue see the empty queue, not the one below: that is shuffled already.
+            yield()
             val items = savedSongs.mapNotNull { saved ->
                 onPhone[saved.songId]?.toMediaItem()?.playable(saved.originalOrder)
             }
@@ -215,14 +220,28 @@ class PlaybackService : MediaSessionService() {
 
     private inner class ShuffleQueue : Player.Listener {
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            // Not right here: the session can't cope with the queue changing while it is still
+            // being told about the shuffle mode.
+            scope.launch { if (shuffleModeEnabled) shuffle() else unshuffle() }
+        }
+
+        private fun shuffle() {
             val items = queueItems()
-            if (items.isEmpty()) return
-            if (shuffleModeEnabled) {
+            // A list that was started with shuffle on is in shuffled order already.
+            if (items.any { it.queueTag?.originalOrder != null }) return
+            if (items.isNotEmpty()) {
                 items.forEachIndexed { index, item -> item.queueTag?.originalOrder = index }
                 val current = player.currentMediaItemIndex
                 rearrange(items, listOf(current) + (items.indices - current).shuffled())
-            } else {
-                rearrange(items, unshuffledIndices(items.map { it.queueTag?.originalOrder }))
+            }
+        }
+
+        private fun unshuffle() {
+            val items = queueItems()
+            val originalOrders = items.map { it.queueTag?.originalOrder }
+            if (originalOrders.any { it != null }) {
+                items.forEach { it.queueTag?.originalOrder = null }
+                rearrange(items, unshuffledIndices(originalOrders))
             }
         }
 
