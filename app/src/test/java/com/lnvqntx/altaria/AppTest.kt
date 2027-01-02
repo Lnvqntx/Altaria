@@ -159,6 +159,8 @@ class AppTest : PhoneTest() {
             waitForText("The queue is empty. Tap a song to start.")
 
             compose.onNodeWithText("Library").performClick()
+            // Still on the playlist that was open there.
+            compose.onNodeWithText("Library").performClick()
             compose.onNodeWithText("Songs").performClick()
             waitForText("Song 1")
             compose.onNodeWithContentDescription("Settings").performClick()

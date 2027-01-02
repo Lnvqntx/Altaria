@@ -38,6 +38,15 @@ class HomeTest : PhoneTest() {
         plays.forEachIndexed { index, (song, ms) -> history.save(Play(index + 1L, song.id, ms), song.toPlayedSong()) }
     }
 
+    private fun waitWithCompose(condition: () -> Boolean) {
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            condition()
+        }
+        compose.waitForIdle()
+        settle()
+    }
+
     @Test
     fun onlyPlaysOfThirtySecondsCount() = runBlocking {
         val stream = Audius.songs(listOf("t3")).single()
@@ -108,10 +117,9 @@ class HomeTest : PhoneTest() {
                 swipe(center.copy(x = 200f, y = 400f), center.copy(x = 200f + by, y = 400f))
             }
             swipeCover(-180f)
-            waitFor { player.currentMediaItemIndex == 2 }
-            compose.waitForIdle()
+            waitWithCompose { player.currentMediaItemIndex == 2 }
             swipeCover(180f)
-            waitFor { player.currentMediaItemIndex == 1 }
+            waitWithCompose { player.currentMediaItemIndex == 1 }
         }
     }
 
@@ -168,7 +176,9 @@ class HomeTest : PhoneTest() {
             compose.onNodeWithContentDescription("Lyrics").performClick()
             waitForText("Over the clouds")
             compose.onNodeWithText("And down again").performClick()
-            waitFor { player.currentPosition == 30_000L }
+            compose.waitForIdle()
+            settle()
+            assertEquals(30_000, player.currentPosition)
         }
     }
 }

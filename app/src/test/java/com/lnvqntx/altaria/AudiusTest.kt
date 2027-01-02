@@ -112,7 +112,7 @@ class AudiusTest : PhoneTest() {
         assertEquals(stream.copy(), restored.currentMediaItem?.toSong())
         assertEquals(9_000, restored.currentPosition)
         ActivityScenario.launch(MainActivity::class.java).use {
-            waitForText("Song 1")
+            waitForText("Recently added")
             compose.onNodeWithText("Library").performClick()
             compose.onNodeWithText("Liked").performClick()
             waitForText("Song 2")
@@ -139,7 +139,7 @@ class AudiusTest : PhoneTest() {
     @Test
     fun discoverFindsSongsAndArtists() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            waitForText("Song 1")
+            waitForText("Recently added")
             compose.onNodeWithText("Discover").performClick()
             waitForText("Stream 1")
             compose.onAllNodesWithContentDescription("From Audius").onFirst().assertIsDisplayed()
@@ -181,7 +181,7 @@ class AudiusTest : PhoneTest() {
     fun aProblemCanBeRetriedWhilePhoneSongsKeepWorking() {
         FakeAudius.isDown = true
         ActivityScenario.launch(MainActivity::class.java).use {
-            waitForText("Song 1")
+            waitForText("Recently added")
             compose.onNodeWithText("Discover").performClick()
             waitForText("Audius isn't answering right now. Songs on your phone still play.")
             FakeAudius.isDown = false
