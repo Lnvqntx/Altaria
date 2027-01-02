@@ -221,8 +221,6 @@ private fun textOf(bytes: ByteArray): String {
     }
 }
 
-fun hasLyricsFolder(context: Context) = settingsOf(context).contains(SETTING_LYRICS_FOLDER)
-
 /** Keeps access to the folder after a restart. */
 fun rememberLyricsFolder(context: Context, folder: Uri) {
     context.contentResolver.takePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import java.io.File
@@ -169,6 +170,11 @@ class ScreenshotTest : PhoneTest() {
             compose.onNodeWithText("Library").performClick()
             waitForText("Search title or artist")
             save("songs")
+            compose.onNodeWithText("Evening Feathers").performTouchInput { swipeRight() }
+            waitForText("Undo")
+            save("undo")
+            compose.onNodeWithText("Undo").performClick()
+            waitForNoText("Undo")
             compose.onNodeWithText("Search title or artist").performTextInput("zzz")
             waitForText("No songs match your search.")
             save("no-results")
@@ -220,6 +226,10 @@ class ScreenshotTest : PhoneTest() {
             compose.onAllNodesWithText("Drift").onLast().performClick()
             waitForDescription("Close full-screen player")
             save("player")
+            compose.onNodeWithContentDescription("Sleep timer").performClick()
+            save("sleep")
+            compose.onNodeWithText("End of song").performClick()
+            SleepTimer.turnOff()
             compose.onNodeWithContentDescription("Lyrics").performClick()
             waitForText("Drifting, drifting")
             save("lyrics")
