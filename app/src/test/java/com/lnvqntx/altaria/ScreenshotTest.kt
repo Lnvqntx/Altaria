@@ -183,7 +183,7 @@ class ScreenshotTest : PhoneTest() {
             save("liked")
             compose.onNodeWithText("Artists").performClick()
             save("artists")
-            compose.onNodeWithText("Mira Vale").performClick()
+            compose.onNodeWithText("The Paper Boats").performClick()
             save("artist-page")
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithText("Albums").performClick()
