@@ -18,8 +18,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -38,6 +46,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -48,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -63,18 +73,9 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.PlaybackException
 import kotlinx.coroutines.delay
-
-private enum class Tab(@StringRes val label: Int, @DrawableRes val icon: Int) {
-    Songs(R.string.songs, R.drawable.ic_note),
-    Discover(R.string.discover, R.drawable.ic_cloud),
-    Liked(R.string.liked, R.drawable.ic_favorite),
-    Playlists(R.string.playlists, R.drawable.ic_list),
-}
+import kotlinx.coroutines.launch
 
 private const val PROBLEM_DELAY_MS = 400L
-
-/** Screens that cover the tabs until closed. */
-private enum class Overlay { Queue, Settings }
 
 class MainActivity : ComponentActivity() {
     private val library: LibraryViewModel by viewModels()
@@ -89,7 +90,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             LaunchedEffect(library.theme) { applyToWindow(library.theme) }
             AltariaTheme(library.theme) {
-                HomeScreen()
+                App()
             }
         }
     }
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     @Composable
-    private fun HomeScreen() {
+    private fun App() {
         var granted by remember { mutableStateOf(hasAudioPermission()) }
         var requested by rememberSaveable { mutableStateOf(false) }
         // Android stops showing the dialog after repeated denials; only settings helps then.
@@ -160,33 +161,78 @@ class MainActivity : ComponentActivity() {
 
         val player = rememberPlayerState()
         val likedIds = library.likedIds.collectAsStateWithLifecycle().value.orEmpty()
-
-        var tab by rememberSaveable { mutableStateOf(Tab.Songs) }
-        var playlistId by rememberSaveable { mutableStateOf<Long?>(null) }
-        var artistId by rememberSaveable { mutableStateOf<String?>(null) }
-        var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
-        var addingToPlaylist by remember { mutableStateOf<Song?>(null) }
-
-        BackHandler(tab == Tab.Playlists && playlistId != null) { playlistId = null }
-        BackHandler(tab == Tab.Discover && artistId != null) { artistId = null }
-        BackHandler(overlay != null) { overlay = null }
-
+        val navigator = rememberNavigator()
         val sheet = rememberPlayerSheetState()
         val song = player?.song
-        val onViewArtist = { audius: AudiusInfo ->
-            artistId = audius.artistId
-            tab = Tab.Discover
-            overlay = null
-            sheet.close()
-        }
-        val onQueue = {
-            overlay = if (overlay == Overlay.Queue && !sheet.isOpen) null else Overlay.Queue
-            sheet.close()
-        }
+        var addingToPlaylist by remember { mutableStateOf<Song?>(null) }
+        val messages = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+
+        BackHandler(navigator.canGoBack) { navigator.back() }
         BackHandler(sheet.isOpen && song != null) { sheet.close() }
         // An emptied queue leaves nothing to show.
         LaunchedEffect(player, song) {
             if (player != null && song == null) sheet.close()
+        }
+
+        fun openPage(page: Page) {
+            sheet.close()
+            navigator.open(page)
+        }
+        val onQueue = {
+            if (sheet.isOpen) openPage(Page(PageKind.Queue)) else navigator.toggleQueue()
+        }
+        val actions = SongActions(
+            currentId = song?.id,
+            likedIds = likedIds,
+            onPlay = { songs, index -> player?.play(songs, index) },
+            onPlayAll = { songs, shuffled -> player?.playAll(songs, shuffled) },
+            onLike = { library.toggleLike(it) },
+            onPlayNext = { chosen ->
+                player?.let {
+                    it.playNext(chosen)
+                    toast(getString(R.string.added_next))
+                }
+            },
+            onAddToQueue = { chosen ->
+                player?.let {
+                    val key = it.addToQueue(chosen)
+                    scope.launch {
+                        messages.currentSnackbarData?.dismiss()
+                        val answer = messages.showSnackbar(
+                            getString(R.string.added_to_queue),
+                            actionLabel = getString(R.string.undo),
+                            duration = SnackbarDuration.Short,
+                        )
+                        if (answer == SnackbarResult.ActionPerformed) it.removeFromQueue(key)
+                    }
+                }
+            },
+            onAddToPlaylist = { addingToPlaylist = it },
+            onViewArtist = { chosen ->
+                openPage(
+                    if (chosen.audius != null) {
+                        Page(PageKind.AudiusArtist, chosen.audius.artistId)
+                    } else {
+                        Page(PageKind.Artist, chosen.artist)
+                    },
+                )
+            },
+            onViewAlbum = { chosen ->
+                library.findSong(chosen.id)?.let { openPage(Page(PageKind.Album, it.albumId.toString())) }
+            },
+            onViewOnAudius = ::openOnAudius,
+        )
+        val noAccess: (@Composable () -> Unit)? = if (granted) {
+            null
+        } else {
+            {
+                PermissionMessage(
+                    canAskAgain = canAskAgain,
+                    onTryAgain = { askPermission.launch(AudioPermission) },
+                    onOpenSettings = ::openAppSettings,
+                )
+            }
         }
 
         val tiles = rememberCloudTiles()
@@ -206,6 +252,7 @@ class MainActivity : ComponentActivity() {
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                 containerColor = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onBackground,
+                snackbarHost = { SnackbarHost(messages) { AppSnackbar(it) } },
                 bottomBar = {
                     Column {
                         if (player != null && song != null) {
@@ -221,16 +268,8 @@ class MainActivity : ComponentActivity() {
                         NavigationBar(containerColor = Color.Transparent) {
                             Tab.entries.forEach { item ->
                                 NavigationBarItem(
-                                    selected = item == tab,
-                                    onClick = {
-                                        // Tapping the open tab again goes back to its first screen.
-                                        if (item == tab && overlay == null) {
-                                            playlistId = null
-                                            artistId = null
-                                        }
-                                        overlay = null
-                                        tab = item
-                                    },
+                                    selected = item == navigator.tab,
+                                    onClick = { navigator.select(item) },
                                     icon = { AppIcon(item.icon, null) },
                                     label = { Text(stringResource(item.label)) },
                                 )
@@ -239,84 +278,20 @@ class MainActivity : ComponentActivity() {
                     }
                 },
             ) { padding ->
-                Box(
+                // Keeps each screen's scroll position while another one is open.
+                val screens = rememberSaveableStateHolder()
+                AnimatedContent(
+                    targetState = navigator.current,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
                         .consumeWindowInsets(padding)
                         .imePadding(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (!granted && tab == Tab.Songs && overlay == null) {
-                        PermissionMessage(
-                            canAskAgain = canAskAgain,
-                            onTryAgain = { askPermission.launch(AudioPermission) },
-                            onOpenSettings = ::openAppSettings,
-                        )
-                        return@Box
-                    }
-                    val actions = SongActions(
-                        currentId = song?.id,
-                        likedIds = likedIds,
-                        onPlay = { songs, index -> player?.play(songs, index) },
-                        onLike = { library.toggleLike(it) },
-                        onPlayNext = { song ->
-                            player?.let {
-                                it.playNext(song)
-                                toast(getString(R.string.added_next))
-                            }
-                        },
-                        onAddToQueue = { song ->
-                            player?.let {
-                                it.addToQueue(song)
-                                toast(getString(R.string.added_to_queue))
-                            }
-                        },
-                        onAddToPlaylist = { addingToPlaylist = it },
-                        onViewArtist = onViewArtist,
-                        onViewOnAudius = ::openOnAudius,
-                    )
-                    val openPlaylist = playlistId
-                    val openArtist = artistId
-                    // Keeps each screen's scroll position while another one is open.
-                    val screens = rememberSaveableStateHolder()
-                    when {
-                        overlay == Overlay.Queue -> QueueScreen(player, onBack = { overlay = null })
-                        overlay == Overlay.Settings -> SettingsScreen(library, onBack = { overlay = null })
-                        tab == Tab.Playlists && openPlaylist != null ->
-                            screens.SaveableStateProvider("playlist $openPlaylist") {
-                                PlaylistScreen(
-                                    library,
-                                    openPlaylist,
-                                    actions,
-                                    onBack = { playlistId = null },
-                                )
-                            }
-                        tab == Tab.Discover && openArtist != null ->
-                            screens.SaveableStateProvider("artist $openArtist") {
-                                ArtistScreen(
-                                    discover,
-                                    openArtist,
-                                    actions,
-                                    onBack = { artistId = null },
-                                )
-                            }
-                        else -> screens.SaveableStateProvider(tab.name) {
-                            when (tab) {
-                                Tab.Songs -> SongsScreen(
-                                    library,
-                                    actions,
-                                    onSettings = { overlay = Overlay.Settings },
-                                )
-                                Tab.Discover -> DiscoverScreen(
-                                    discover,
-                                    actions,
-                                    onArtist = { artistId = it },
-                                )
-                                Tab.Liked -> LikedScreen(library, actions)
-                                Tab.Playlists -> PlaylistsScreen(library, onOpen = { playlistId = it })
-                            }
-                        }
+                    transitionSpec = { pageChange() },
+                    label = "screen",
+                ) { shown ->
+                    screens.SaveableStateProvider(shown.toString()) {
+                        Screen(shown, navigator, player, actions, noAccess)
                     }
                 }
             }
@@ -327,10 +302,8 @@ class MainActivity : ComponentActivity() {
                 state = player,
                 song = song,
                 liked = song.id in likedIds,
-                onLike = { library.toggleLike(song) },
+                actions = actions,
                 onQueue = onQueue,
-                onViewArtist = onViewArtist,
-                onViewOnAudius = ::openOnAudius,
                 sheet = sheet,
                 tiles = tiles,
                 drift = drift,
@@ -339,9 +312,73 @@ class MainActivity : ComponentActivity() {
 
         PlaybackProblem(player)
 
-        addingToPlaylist?.let { song ->
-            AddToPlaylist(song, onDone = { addingToPlaylist = null })
+        addingToPlaylist?.let { chosen ->
+            AddToPlaylist(chosen, onDone = { addingToPlaylist = null })
         }
+    }
+
+    /** [shown] can be a screen that is just leaving, so this must not look at where we are now. */
+    @Composable
+    private fun Screen(
+        shown: Destination,
+        navigator: Navigator,
+        player: PlayerState?,
+        actions: SongActions,
+        noAccess: (@Composable () -> Unit)?,
+    ) {
+        val page = shown.page
+        val onBack = { navigator.back() }
+        val onOpen = { next: Page -> navigator.open(next) }
+        when (page?.kind) {
+            null -> when (shown.tab) {
+                Tab.Home -> HomeScreen(library, discover, actions, onOpen, noAccess)
+                Tab.Discover -> DiscoverScreen(
+                    discover,
+                    actions,
+                    onArtist = { onOpen(Page(PageKind.AudiusArtist, it)) },
+                )
+                Tab.Library -> LibraryScreen(library, actions, onOpen, noAccess)
+            }
+            PageKind.Queue -> QueueScreen(player, onBack)
+            PageKind.Settings -> SettingsScreen(library, onBack)
+            PageKind.AudiusArtist -> AudiusArtistScreen(discover, page.key, actions, onBack)
+            PageKind.Liked -> {
+                val liked by library.likedSongs.collectAsStateWithLifecycle()
+                Loaded(liked, onBack) { LikedPage(it, actions, onBack) }
+            }
+            PageKind.Playlist -> {
+                val playlists by library.playlists.collectAsStateWithLifecycle()
+                Loaded(playlists?.find { it.id.toString() == page.key }, onBack) {
+                    PlaylistPage(library, it, actions, onBack)
+                }
+            }
+            PageKind.Album -> {
+                val albums by library.albums.collectAsStateWithLifecycle()
+                Loaded(albums?.find { it.id.toString() == page.key }, onBack) {
+                    AlbumPage(it, actions, onBack)
+                }
+            }
+            PageKind.Artist -> {
+                val artists by library.artists.collectAsStateWithLifecycle()
+                val albums by library.albums.collectAsStateWithLifecycle()
+                Loaded(artists?.find { it.name.equals(page.key, ignoreCase = true) }, onBack) { artist ->
+                    val ids = artist.songs.map { it.id }.toSet()
+                    ArtistPage(
+                        artist,
+                        albums.orEmpty().filter { album -> album.songs.any { it.id in ids } },
+                        actions,
+                        onAlbum = { onOpen(Page(PageKind.Album, it.id.toString())) },
+                        onBack = onBack,
+                    )
+                }
+            }
+        }
+    }
+
+    /** A page that is still loading, or whose songs were deleted, only has a way back. */
+    @Composable
+    private fun <T : Any> Loaded(content: T?, onBack: () -> Unit, page: @Composable (T) -> Unit) {
+        if (content != null) page(content) else Header("", onBack = onBack)
     }
 
     /** Says why the music stopped, over whichever screen is open. */
@@ -377,14 +414,7 @@ class MainActivity : ComponentActivity() {
             contentAlignment = Alignment.TopCenter,
         ) {
             SnackbarHost(messages) {
-                Snackbar(
-                    it,
-                    shape = MenuShape,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    actionColor = MaterialTheme.colorScheme.primary,
-                    dismissActionContentColor = MaterialTheme.colorScheme.onSurface,
-                )
+                AppSnackbar(it)
             }
         }
     }
@@ -420,12 +450,38 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun AppSnackbar(data: SnackbarData) {
+    val colors = MaterialTheme.colorScheme
+    Snackbar(
+        data,
+        shape = MenuShape,
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurface,
+        actionColor = colors.primary,
+        dismissActionContentColor = colors.onSurface,
+    )
+}
+
+/** Pages slide in over what opened them, and back out again. Tabs just fade. */
+private fun AnimatedContentTransitionScope<Destination>.pageChange(): ContentTransform {
+    val direction = when {
+        initialState.tab != targetState.tab -> 0
+        else -> targetState.depth.compareTo(initialState.depth)
+    }
+    val enter = fadeIn(tween(260, delayMillis = 40)) +
+        slideInHorizontally(tween(300)) { direction * it / 8 }
+    val exit = fadeOut(tween(140)) + slideOutHorizontally(tween(300)) { -direction * it / 8 }
+    // Not clipped, as some pages also colour the space behind the clock.
+    return enter togetherWith exit using SizeTransform(clip = false)
+}
+
+@Composable
 private fun PermissionMessage(
     canAskAgain: Boolean,
     onTryAgain: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    CloudMessage(stringResource(R.string.permission_message)) {
+    CloudNotice(stringResource(R.string.permission_message)) {
         Button(onClick = if (canAskAgain) onTryAgain else onOpenSettings) {
             Text(stringResource(if (canAskAgain) R.string.try_again else R.string.open_settings))
         }

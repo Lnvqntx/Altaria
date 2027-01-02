@@ -48,6 +48,8 @@ class PlayerState(private val player: Player) {
         private set
     var hasNext by mutableStateOf(false)
         private set
+    var hasPrevious by mutableStateOf(false)
+        private set
     var durationMs by mutableLongStateOf(0)
         private set
     var positionMs by mutableLongStateOf(0)
@@ -90,6 +92,7 @@ class PlayerState(private val player: Player) {
         showPlay = Util.shouldShowPlayButton(player)
         isPlaying = player.isPlaying
         hasNext = player.hasNextMediaItem()
+        hasPrevious = player.hasPreviousMediaItem()
         currentIndex = player.currentMediaItemIndex
         shuffle = player.shuffleModeEnabled
         repeatMode = player.repeatMode
@@ -110,12 +113,24 @@ class PlayerState(private val player: Player) {
         player.play()
     }
 
+    /** From the first song, or shuffled from any. Turns shuffle on or off to match. */
+    fun playAll(songs: List<Song>, shuffled: Boolean) {
+        if (songs.isEmpty()) return
+        player.shuffleModeEnabled = shuffled
+        play(songs, if (shuffled) songs.indices.random() else 0)
+    }
+
     fun playNext(song: Song) {
         val index = if (player.mediaItemCount == 0) 0 else player.currentMediaItemIndex + 1
         player.addMediaItem(index, song.toMediaItem())
     }
 
-    fun addToQueue(song: Song) = player.addMediaItem(song.toMediaItem())
+    /** Returns the key of the new entry, for [removeFromQueue]. */
+    fun addToQueue(song: Song): String {
+        val item = song.toMediaItem()
+        player.addMediaItem(item)
+        return item.mediaMetadata.extras?.getLong(EXTRA_QUEUE_ID).toString()
+    }
 
     fun playQueueEntry(key: String) = withIndex(key) { index ->
         player.seekToDefaultPosition(index)
@@ -158,6 +173,12 @@ class PlayerState(private val player: Player) {
 
     fun next() {
         player.seekToNext()
+        recover()
+    }
+
+    /** Unlike [previous], never restarts the current song. */
+    fun previousSong() {
+        player.seekToPreviousMediaItem()
         recover()
     }
 

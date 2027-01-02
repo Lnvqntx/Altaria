@@ -108,6 +108,7 @@ class AppTest : PhoneTest() {
         // Not through the name dialog: Compose tests never go idle with a text field in a dialog.
         runBlocking { AltariaDatabase.get(app).library().createPlaylist(Playlist(name = "Mix")) }
         ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Library").performClick()
             waitForText("Song 1")
 
             compose.onNodeWithText("Search title or artist").performTextInput("artist 2")
@@ -157,6 +158,7 @@ class AppTest : PhoneTest() {
             compose.onNodeWithContentDescription("Remove Song 2 from queue").performClick()
             waitForText("The queue is empty. Tap a song to start.")
 
+            compose.onNodeWithText("Library").performClick()
             compose.onNodeWithText("Songs").performClick()
             waitForText("Song 1")
             compose.onNodeWithContentDescription("Settings").performClick()

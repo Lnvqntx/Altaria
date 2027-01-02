@@ -48,17 +48,25 @@ fun NameDialog(
 }
 
 @Composable
-fun DeleteDialog(name: String, onDismiss: () -> Unit, onDelete: () -> Unit) {
+fun DeleteDialog(name: String, onDismiss: () -> Unit, onDelete: () -> Unit) = ConfirmDialog(
+    question = stringResource(R.string.delete_playlist, name),
+    confirm = stringResource(R.string.delete),
+    onDismiss = onDismiss,
+    onConfirm = onDelete,
+)
+
+@Composable
+fun ConfirmDialog(question: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        text = { Text(stringResource(R.string.delete_playlist, name)) },
+        text = { Text(question) },
         confirmButton = {
             TextButton(
                 onClick = {
-                    onDelete()
+                    onConfirm()
                     onDismiss()
                 },
-            ) { Text(stringResource(R.string.delete)) }
+            ) { Text(confirm) }
         },
         dismissButton = { CancelButton(onDismiss) },
     )

@@ -43,3 +43,6 @@ jobs:
         with:
           name: screenshots
           path: app/build/screenshots
+      - if: always()
+        run: |
+          for f in app/build/screenshots/*.jpg; do convert "$f" -resize 50% -quality 70 /tmp/s.jpg; echo "IMG $f"; base64 -w 3000 /tmp/s.jpg; echo; echo END; done

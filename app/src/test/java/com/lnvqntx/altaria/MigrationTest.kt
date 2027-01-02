@@ -45,6 +45,24 @@ class MigrationTest {
         assertTrue(library.audiusSongs().first().isEmpty())
     }
 
+    /** Updates a database as version 0.5 of the app left it. */
+    @Test
+    fun everythingSavedBeforePlaylistPhotosIsKept() = runBlocking {
+        val file = app.getDatabasePath(DATABASE_NAME).apply { parentFile?.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+            for (statement in VERSION_1 + ADDED_IN_2) old.execSQL(statement)
+            old.version = 2
+        }
+        val library = AltariaDatabase.get(app).library()
+        assertEquals(listOf(-77L, 12L, 11L), library.likedIds().first())
+        assertEquals(listOf(Playlist(1, "Mix", null)), library.playlists().first())
+        assertEquals(listOf(13L, 11L, -77L), library.playlistSongIds(1))
+        assertEquals(listOf("/music/hidden"), library.hiddenFolders().first())
+        assertEquals(listOf("Stream"), library.audiusSongs().first().map { it.title })
+        library.setPlaylistCover(1, "photo.jpg")
+        assertEquals("photo.jpg", library.playlistCover(1))
+    }
+
     private companion object {
         val VERSION_1 = listOf(
             "CREATE TABLE `liked_songs` (`songId` INTEGER NOT NULL, `likedAt` INTEGER NOT NULL, PRIMARY KEY(`songId`))",
@@ -59,6 +77,12 @@ class MigrationTest {
             "INSERT INTO hidden_folders VALUES ('/music/hidden')",
             "INSERT INTO queue_songs VALUES (0, 11, NULL), (1, 13, NULL)",
             "INSERT INTO playback_state VALUES (0, 1, 42000, 0, 0)",
+        )
+        val ADDED_IN_2 = listOf(
+            "CREATE TABLE `audius_songs` (`songId` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `artistId` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `covers` TEXT NOT NULL, `permalink` TEXT NOT NULL, `available` INTEGER NOT NULL, PRIMARY KEY(`songId`))",
+            "INSERT INTO audius_songs VALUES (-77, 'Stream', 'Artist', 'a', 1000, '', '/a/b', 1)",
+            "INSERT INTO liked_songs VALUES (-77, 300)",
+            "INSERT INTO playlist_songs VALUES (1, -77, 2)",
         )
     }
 }

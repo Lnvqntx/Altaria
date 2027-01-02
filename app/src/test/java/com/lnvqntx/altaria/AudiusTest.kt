@@ -113,6 +113,7 @@ class AudiusTest : PhoneTest() {
         assertEquals(9_000, restored.currentPosition)
         ActivityScenario.launch(MainActivity::class.java).use {
             waitForText("Song 1")
+            compose.onNodeWithText("Library").performClick()
             compose.onNodeWithText("Liked").performClick()
             waitForText("Song 2")
             compose.onNodeWithContentDescription("More options for Stream 5").performClick()
@@ -186,7 +187,7 @@ class AudiusTest : PhoneTest() {
             FakeAudius.isDown = false
             compose.onNodeWithText("Try again").performClick()
             waitForText("Stream 1")
-            compose.onNodeWithText("Songs").performClick()
+            compose.onNodeWithText("Library").performClick()
             waitForText("Song 1")
         }
     }

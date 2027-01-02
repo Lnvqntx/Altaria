@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -32,6 +33,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MIN_DURATION_MS = 30_000
+
+/** Songs in one row of Home. */
+private const val ROW_LENGTH = 20
+
+/** Asks for more than a row, as some may have been deleted or hidden since. */
+private const val HISTORY_ROWS = 60
 
 /** Extras on a queue item. */
 const val EXTRA_QUEUE_ID = "queueId"
@@ -56,6 +63,11 @@ data class Song(
     val folder: String,
     /** Null for a song on the phone. */
     val audius: AudiusInfo? = null,
+    /** The rest is only known for songs on the phone, and not for those in the queue. */
+    val album: String = "",
+    val albumId: Long = 0,
+    /** Place on the album. Later discs count from 2000, 3000 and so on. */
+    val track: Int = 0,
 ) {
     /** Each call makes a separate queue entry, so a song can be in the queue twice. */
     fun toMediaItem(): MediaItem = MediaItem.Builder()
@@ -124,12 +136,25 @@ enum class SongSort(@StringRes val label: Int, val order: Comparator<Song>) {
 /** The Songs tab's list, with the search and sort that made it. */
 data class SongResults(val songs: List<Song>, val query: String, val sort: SongSort)
 
-data class PlaylistWithSongs(val id: Long, val name: String, val songs: List<Song>)
+data class PlaylistWithSongs(
+    val id: Long,
+    val name: String,
+    val songs: List<Song>,
+    /** See [Playlist.cover]. */
+    val cover: String? = null,
+)
+
+/** [artist] is null when the songs are by different ones. */
+data class Album(val id: Long, val title: String, val artist: String?, val songs: List<Song>)
+
+data class Artist(val name: String, val songs: List<Song>)
 
 data class Folder(val path: String, val songCount: Int, val hidden: Boolean)
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AltariaDatabase.get(application).library()
+    private val history = HistoryDatabase.get(application).history()
+    private val photos = PlaylistPhotos(application)
     private val settings = settingsOf(application)
 
     /** Null until the first load finishes. The flows below stay null until then too. */
@@ -185,9 +210,38 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     playlist.id,
                     playlist.name,
                     byPlaylist[playlist.id].orEmpty().mapNotNull { byId[it.songId] },
+                    playlist.cover,
                 )
             }
         }.state()
+
+    val albums: StateFlow<List<Album>?> = visibleSongs.map(::albumsOf).state()
+
+    val artists: StateFlow<List<Artist>?> = visibleSongs.map(::artistsOf).state()
+
+    /** Everything on Home that is on the phone. */
+    val home: StateFlow<HomeRows?> = combine(
+        combine(
+            visibleSongs,
+            // The history is written every few seconds, mostly without a change to these.
+            history.recentlyPlayed(HISTORY_ROWS).distinctUntilChanged(),
+            history.mostPlayed(HISTORY_ROWS).distinctUntilChanged(),
+        ) { songs, recent, most ->
+            val byId = songs.associateBy { it.id }
+            fun row(played: List<PlayedSong>) =
+                played.mapNotNull { it.toAudiusSong() ?: byId[it.songId] }.take(ROW_LENGTH)
+            HomeRows(
+                recentlyPlayed = row(recent),
+                mostPlayed = row(most),
+                recentlyAdded = songs.sortedWith(SongSort.Recent.order).take(ROW_LENGTH),
+            )
+        },
+        likedSongs.filterNotNull(),
+        playlists.filterNotNull(),
+        albums.filterNotNull(),
+    ) { rows, liked, playlists, albums ->
+        rows.copy(jumpBackIn = jumpBackIn(rows.recentlyPlayed, liked, playlists, albums))
+    }.state()
 
     val folders: StateFlow<List<Folder>?> =
         combine(allSongs.filterNotNull(), dao.hiddenFolders()) { songs, hidden ->
@@ -223,6 +277,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     val found = Audius.songs(ids.map(::audiusIdOf))
                     // Not a single one left is more likely a fault at Audius.
                     if (found.isNotEmpty() || ids.size == 1) dao.updateAudiusSongs(ids, found)
+                }
+                for (ids in history.audiusSongIds().chunked(Audius.MAX_IDS)) {
+                    val found = Audius.songs(ids.map(::audiusIdOf)).map { it.id }.toSet()
+                    if (found.isEmpty() && ids.size > 1) continue
+                    history.setAvailable(ids.filter { it in found }, true)
+                    history.setAvailable(ids.filter { it !in found }, false)
                 }
             } catch (_: IOException) {
                 checkedAudius = false
@@ -263,7 +323,30 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun renamePlaylist(id: Long, name: String) = edit { renamePlaylist(id, name) }
 
-    fun deletePlaylist(id: Long) = edit { deletePlaylist(id) }
+    fun deletePlaylist(id: Long) = edit {
+        val cover = playlistCover(id)
+        deletePlaylist(id)
+        photos.delete(cover)
+    }
+
+    /** [photo] is null to go back to the covers of the songs. */
+    fun setPlaylistPhoto(id: Long, photo: Uri?, onFailed: () -> Unit = {}) = edit {
+        val saved = photo?.let { photos.save(it) }
+        if (photo != null && saved == null) {
+            onFailed()
+        } else {
+            val old = playlistCover(id)
+            setPlaylistCover(id, saved)
+            photos.delete(old)
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch { clearHistory(getApplication<Application>()) }
+    }
+
+    /** With its album, which songs in the queue don't know. */
+    fun findSong(id: Long): Song? = allSongs.value?.find { it.id == id }
 
     fun addToPlaylist(id: Long, song: Song) = edit { addToPlaylist(id, song) }
 
@@ -283,6 +366,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 /** Needs the audio permission. */
 fun querySongs(context: Context): List<Song> {
     val unknownArtist = context.getString(R.string.unknown_artist)
+    val unknownAlbum = context.getString(R.string.unknown_album)
     val songs = mutableListOf<Song>()
     context.contentResolver.query(
         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -292,6 +376,9 @@ fun querySongs(context: Context): List<Song> {
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.TRACK,
             // Deprecated for opening files, but still the full path, which is all we need.
             @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA,
         ),
@@ -308,7 +395,12 @@ fun querySongs(context: Context): List<Song> {
                 artist = if (artist.isNullOrBlank() || artist == "<unknown>") unknownArtist else artist,
                 durationMs = cursor.getLong(3),
                 addedAt = cursor.getLong(4),
-                folder = cursor.getString(5).orEmpty().substringBeforeLast('/', ""),
+                album = cursor.getString(5).let {
+                    if (it.isNullOrBlank() || it == "<unknown>") unknownAlbum else it
+                },
+                albumId = cursor.getLong(6),
+                track = cursor.getInt(7),
+                folder = cursor.getString(8).orEmpty().substringBeforeLast('/', ""),
             )
         }
     }
