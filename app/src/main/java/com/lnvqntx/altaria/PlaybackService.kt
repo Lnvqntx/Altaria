@@ -46,8 +46,8 @@ private const val SAVE_INTERVAL_MS = 5_000L
  * One thread, so saves and the restore happen in the order they were asked for. It outlives the
  * service so the last save can finish.
  */
-private val saveDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
-private val saveScope = CoroutineScope(SupervisorJob() + saveDispatcher)
+val saveDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+val saveScope = CoroutineScope(SupervisorJob() + saveDispatcher)
 
 /**
  * Kept on each queue item. [originalOrder] is its place before shuffling. It is null when the
@@ -67,6 +67,8 @@ class PlaybackService : MediaSessionService() {
     private val scope = MainScope()
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
+
+    private lateinit var history: RecordHistory
 
     private var restored = false
     private var queueChanged = false
@@ -100,6 +102,7 @@ class PlaybackService : MediaSessionService() {
         player.addListener(ShuffleQueue())
         player.addListener(SaveChanges())
         player.addListener(KeepAwake(player))
+        history = RecordHistory(this, player, scope).also(player::addListener)
         settingsOf(this).registerOnSharedPreferenceChangeListener(wifiOnlyListener)
 
         val openApp = PendingIntent.getActivity(
@@ -113,6 +116,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(ResolveSongs)
             .build()
         scope.launch { restore() }
+        scope.launch { player.followSleepTimer() }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -130,6 +134,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         settingsOf(this).unregisterOnSharedPreferenceChangeListener(wifiOnlyListener)
         save()
+        history.startOver()
+        SleepTimer.turnOff()
         scope.cancel()
         session?.run {
             player.release()

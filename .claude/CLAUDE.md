@@ -14,9 +14,11 @@ Altaria is a personal music player for Android (Kotlin, Jetpack Compose, Media3)
 3. Library: search, queue, shuffle, liked songs, playlists
 4. Design: dark theme, album art, full-screen player
 5. Audius: search and stream free songs
-6. Listening stats
+6. Home and polish: Home tab, Library tab, artist/album/playlist pages, lyrics, sleep timer, listening history
+7. Listening stats
 
 ### Rules
+- Listening history stays on the phone: it has its own database (`history.db`), which is left out of backups.
 - No song downloader and no Soundbound integration.
 - Look: dreamy sky and soft clouds. Default palette is sky blue and cloud white; an optional "Shiny" palette is warm gold.
 - Artwork is original. No Pokemon characters, sprites or logos.

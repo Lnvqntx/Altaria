@@ -18,14 +18,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 // Songs are stored by their id in the app: a MediaStore id, or a negative one for Audius.
-// Rows whose file is gone are left alone and simply not
-// shown, so songs on an SD card come back with their likes when the card does.
+// Rows whose file is gone are left alone and simply not shown, so songs on an SD card come back
+// with their likes when the card does.
 
 @Entity(tableName = "liked_songs")
 data class LikedSong(@PrimaryKey val songId: Long, val likedAt: Long)
 
 @Entity(tableName = "playlists")
-data class Playlist(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String)
+data class Playlist(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** The file name of a photo chosen as the cover; see [PlaylistPhotos]. */
+    val cover: String? = null,
+)
 
 @Entity(
     tableName = "playlist_songs",
@@ -145,6 +150,12 @@ interface LibraryDao {
     @Query("UPDATE playlists SET name = :name WHERE id = :id")
     suspend fun renamePlaylist(id: Long, name: String)
 
+    @Query("UPDATE playlists SET cover = :cover WHERE id = :id")
+    suspend fun setPlaylistCover(id: Long, cover: String?)
+
+    @Query("SELECT cover FROM playlists WHERE id = :id")
+    suspend fun playlistCover(id: Long): String?
+
     @Query("DELETE FROM playlists WHERE id = :id")
     suspend fun deletePlaylist(id: Long)
 
@@ -252,6 +263,13 @@ private val AddAudiusSongs = object : Migration(1, 2) {
     }
 }
 
+/** Playlists can have a photo as their cover. Old ones have none. */
+private val AddPlaylistCover = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `playlists` ADD COLUMN `cover` TEXT")
+    }
+}
+
 // Changing a table needs a higher version and a Migration, or updates would lose saved data.
 @Database(
     entities = [
@@ -263,7 +281,7 @@ private val AddAudiusSongs = object : Migration(1, 2) {
         PlaybackState::class,
         AudiusSong::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AltariaDatabase : RoomDatabase() {
@@ -279,7 +297,7 @@ abstract class AltariaDatabase : RoomDatabase() {
                 context.applicationContext,
                 AltariaDatabase::class.java,
                 DATABASE_NAME,
-            ).addMigrations(AddAudiusSongs).build().also { instance = it }
+            ).addMigrations(AddAudiusSongs, AddPlaylistCover).build().also { instance = it }
         }
 
         /** Each test starts with an empty phone, so it needs a database of its own. */

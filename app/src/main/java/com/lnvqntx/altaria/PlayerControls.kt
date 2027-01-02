@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -95,9 +96,11 @@ fun RepeatButton(state: PlayerState) {
 @Composable
 fun LikeButton(liked: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val pop = remember { Animatable(1f) }
     IconButton(
         onClick = {
+            view.vibrateForLike()
             if (!liked) {
                 scope.launch {
                     pop.animateTo(1.4f, tween(110))

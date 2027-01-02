@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -52,13 +53,14 @@ abstract class PhoneTest {
 
     @Before
     fun setUp() {
-        FakeMediaStore.ids = listOf(1, 2, 3, 4)
+        FakeMediaStore.reset()
         Robolectric.buildContentProvider(FakeMediaStore::class.java).create("media")
         FakeAudius.install()
         connectTo(NetworkCapabilities.TRANSPORT_CELLULAR)
         shadowOf(app).grantPermissions(AudioPermission)
         // Opening it takes a while the first time, which would outlast the waits below.
         AltariaDatabase.get(app).openHelper.writableDatabase
+        HistoryDatabase.get(app).openHelper.writableDatabase
         startService()
     }
 
@@ -66,6 +68,7 @@ abstract class PhoneTest {
     fun tearDown() {
         stopService()
         AltariaDatabase.closeForTest()
+        HistoryDatabase.closeForTest()
         ArtCache.clear()
         Audius.fetch = Audius::download
     }
@@ -157,9 +160,23 @@ abstract class PhoneTest {
             selectionArgs: Array<out String>?,
             sortOrder: String?,
         ): Cursor = MatrixCursor(projection).apply {
+            val wanted = uri.lastPathSegment?.toLongOrNull()
             for (id in ids) {
+                if (wanted != null && id != wanted) continue
                 val folder = if (id % 2 == 0L) "even" else "odd"
-                addRow(arrayOf<Any>(id, titles[id] ?: "Song $id", artists[id] ?: "Artist $id", 60_000L + id * 17_000, id, "/music/$folder/$id.mp3"))
+                val row = mapOf(
+                    MediaStore.Audio.Media._ID to id,
+                    MediaStore.Audio.Media.TITLE to (titles[id] ?: "Song $id"),
+                    MediaStore.Audio.Media.ARTIST to (artists[id] ?: "Artist $id"),
+                    MediaStore.Audio.Media.DURATION to 60_000L + id * 17_000,
+                    MediaStore.Audio.Media.DATE_ADDED to id,
+                    MediaStore.Audio.Media.ALBUM to (albums[id] ?: "Album $id"),
+                    MediaStore.Audio.Media.ALBUM_ID to (albums[id]?.hashCode()?.toLong() ?: id),
+                    MediaStore.Audio.Media.TRACK to id,
+                    @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA to
+                        (paths[id] ?: "/music/$folder/$id.mp3"),
+                )
+                addRow(projection!!.map { row.getValue(it) })
             }
         }
 
@@ -188,9 +205,20 @@ abstract class PhoneTest {
             var ids = emptyList<Long>()
             var titles = emptyMap<Long, String>()
             var artists = emptyMap<Long, String>()
+            var albums = emptyMap<Long, String>()
+            var paths = emptyMap<Long, String>()
 
             /** Cover pictures, for the songs that have one. */
             var covers = emptyMap<Long, File>()
+
+            fun reset() {
+                ids = listOf(1, 2, 3, 4)
+                titles = emptyMap()
+                artists = emptyMap()
+                albums = emptyMap()
+                paths = emptyMap()
+                covers = emptyMap()
+            }
         }
     }
 }

@@ -12,6 +12,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,9 +52,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 
 private const val SMALL_PX = 168
+private const val MEDIUM_PX = 480
 private const val LARGE_PX = 1080
 private const val ARTIST_PX = 320
 private const val MAX_TINT_LUMINANCE = 0.07f
+private const val MEDIUM_CACHE_BYTES = 32 * 1024 * 1024
 private const val SMALL_CACHE_BYTES = 24 * 1024 * 1024
 
 /** A song's cover. [image] is null when its file has none. [tint] is its overall colour. */
@@ -63,7 +68,11 @@ object ArtCache {
         override fun sizeOf(key: Long, value: Art) =
             value.image?.let { it.width * it.height * 4 } ?: 64
     }
+    private val medium = object : LruCache<Long, ImageBitmap>(MEDIUM_CACHE_BYTES) {
+        override fun sizeOf(key: Long, value: ImageBitmap) = value.width * value.height * 4
+    }
     private val large = LruCache<Long, ImageBitmap>(3)
+    private val photos = LruCache<String, ImageBitmap>(8)
     private val artists = LruCache<String, ImageBitmap>(40)
 
     /** A few at a time. Rows scrolled past before their turn cancel their request. */
@@ -76,6 +85,8 @@ object ArtCache {
 
     fun small(songId: Long): Art? = small.get(songId)
 
+    fun medium(songId: Long): ImageBitmap? = medium.get(songId)
+
     fun large(songId: Long): ImageBitmap? = large.get(songId)
 
     suspend fun loadSmall(context: Context, song: Song): Art = small.get(song.id)
@@ -83,7 +94,7 @@ object ArtCache {
             val picture = if (song.audius != null) {
                 readWeb(song.audius.covers, SMALL_PX)
             } else {
-                readThumbnail(context, song.id)
+                readThumbnail(context, song.id, SMALL_PX)
             }
             val bitmap = picture?.squared(SMALL_PX)
             Art(bitmap?.asImageBitmap(), bitmap?.overallColor() ?: coverTint(song.id)).also {
@@ -91,6 +102,25 @@ object ArtCache {
                 if (bitmap != null || song.audius?.covers.isNullOrEmpty()) small.put(song.id, it)
             }
         }
+
+    /** For cards. Null when the song has no cover. */
+    suspend fun loadMedium(context: Context, song: Song): ImageBitmap? = medium.get(song.id)
+        ?: withContext(if (song.audius != null) webDispatcher else dispatcher) {
+            val picture = if (song.audius != null) {
+                readWeb(song.audius.covers, MEDIUM_PX)
+            } else {
+                readThumbnail(context, song.id, MEDIUM_PX)
+            }
+            picture?.squared(MEDIUM_PX)?.asImageBitmap()?.also { medium.put(song.id, it) }
+        }
+
+    suspend fun loadPhoto(context: Context, name: String): ImageBitmap? = photos.get(name)
+        ?: withContext(dispatcher) {
+            orNull { BitmapFactory.decodeFile(PlaylistPhotos.fileOf(context, name).path) }
+                ?.asImageBitmap()?.also { photos.put(name, it) }
+        }
+
+    fun photo(name: String): ImageBitmap? = photos.get(name)
 
     suspend fun loadLarge(context: Context, song: Song): ImageBitmap? = large.get(song.id)
         ?: withContext(if (song.audius != null) webDispatcher else dispatcher) {
@@ -112,19 +142,21 @@ object ArtCache {
 
     fun clear() {
         small.evictAll()
+        medium.evictAll()
         large.evictAll()
+        photos.evictAll()
         artists.evictAll()
     }
 }
 
 /** Android keeps its own small copies from version 10 on, which are much quicker to open. */
-private fun readThumbnail(context: Context, songId: Long): Bitmap? =
+private fun readThumbnail(context: Context, songId: Long, px: Int): Bitmap? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         orNull {
-            context.contentResolver.loadThumbnail(songUri(songId), Size(SMALL_PX, SMALL_PX), null)
+            context.contentResolver.loadThumbnail(songUri(songId), Size(px, px), null)
         }
     } else {
-        readEmbedded(context, songId, SMALL_PX)
+        readEmbedded(context, songId, px)
     }
 
 private fun readEmbedded(context: Context, songId: Long, wantedPx: Int): Bitmap? = orNull {
@@ -221,6 +253,95 @@ fun SongArt(song: Song, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
     }
 }
 
+/** For cards and headers: a sharper picture than [SongArt], which it shows until that is ready. */
+@Composable
+fun CardArt(song: Song, modifier: Modifier = Modifier, corner: Dp = 18.dp, badge: Boolean = true) {
+    val context = LocalContext.current.applicationContext
+    val art = rememberArt(song)
+    var sharp by remember(song.id) { mutableStateOf(ArtCache.medium(song.id)) }
+    LaunchedEffect(song.id, art) {
+        if (sharp == null && art?.image != null) sharp = ArtCache.loadMedium(context, song)
+    }
+    Box(modifier) {
+        ArtFrame(Modifier.fillMaxSize(), corner) {
+            val image = sharp ?: art?.image
+            when {
+                image != null -> CoverImage(image)
+                art != null -> DrawnCover(art.tint)
+            }
+        }
+        if (badge && song.audius != null) {
+            AudiusBadge(
+                24.dp,
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp),
+            )
+        }
+    }
+}
+
+/** The chosen photo, or the covers of the first four songs, or of the first when there are less. */
+@Composable
+fun PlaylistCover(
+    playlistId: Long,
+    songs: List<Song>,
+    photo: String?,
+    modifier: Modifier = Modifier,
+    corner: Dp = 12.dp,
+) {
+    val context = LocalContext.current.applicationContext
+    var picture by remember(photo) { mutableStateOf(photo?.let(ArtCache::photo)) }
+    LaunchedEffect(photo) {
+        if (photo != null && picture == null) picture = ArtCache.loadPhoto(context, photo)
+    }
+    ArtFrame(modifier, corner) {
+        val shown = picture
+        when {
+            shown != null -> CoverImage(shown)
+            songs.isEmpty() -> DrawnCover(coverTint(playlistId))
+            songs.size < 4 -> CardArt(songs[0], Modifier.fillMaxSize(), corner = 0.dp, badge = false)
+            else -> Column {
+                for (pair in songs.take(4).chunked(2)) {
+                    Row(Modifier.weight(1f)) {
+                        for (song in pair) {
+                            CardArt(
+                                song,
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                corner = 0.dp,
+                                badge = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The cover of the liked songs: a heart in the evening sky of the theme. */
+@Composable
+fun LikedCover(modifier: Modifier = Modifier, corner: Dp = 12.dp) {
+    val colors = MaterialTheme.colorScheme
+    ArtFrame(modifier, corner) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(listOf(colors.secondaryContainer, colors.primary))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_favorite),
+                contentDescription = null,
+                tint = colors.onPrimary,
+                modifier = Modifier.fillMaxSize(0.5f),
+            )
+        }
+    }
+}
+
 /** For the full-screen player: shows the small cover until the sharp one is ready. */
 @Composable
 fun LargeSongArt(song: Song, modifier: Modifier = Modifier, corner: Dp = 28.dp) {
@@ -290,7 +411,7 @@ private fun ArtFrame(modifier: Modifier, corner: Dp, content: @Composable () -> 
 }
 
 @Composable
-private fun CoverImage(image: ImageBitmap) {
+fun CoverImage(image: ImageBitmap) {
     Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 }
 

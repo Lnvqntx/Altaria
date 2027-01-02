@@ -72,7 +72,7 @@ class PagedList<T>(
 class DiscoverSearch(val query: String, val songs: PagedList<Song>, val artists: PagedList<AudiusArtist>)
 
 /** An artist's page. [artist] is null until their details arrive; the songs don't wait for it. */
-class ArtistPage(val id: String, val songs: PagedList<Song>) {
+class AudiusArtistPage(val id: String, val songs: PagedList<Song>) {
     var artist by mutableStateOf<AudiusArtist?>(null)
 }
 
@@ -86,11 +86,20 @@ class DiscoverViewModel(application: Application) : AndroidViewModel(application
     var trending by mutableStateOf(trendingIn(null))
         private set
 
+    /** The first page of this is on Home, whatever genre is chosen here. */
+    val homeTrending = trendingIn(null)
+
+    /** Without internet, Home simply goes without this row. */
+    fun loadHome() {
+        if (homeTrending.items.isNotEmpty() || !isOnline(getApplication())) return
+        if (homeTrending.hasFailed) homeTrending.retry() else homeTrending.loadMore()
+    }
+
     /** Null while the search box is empty. */
     var search by mutableStateOf<DiscoverSearch?>(null)
         private set
     private var typing: Job? = null
-    private var artistPage: ArtistPage? = null
+    private var artistPage: AudiusArtistPage? = null
 
     private fun songList(load: suspend (Int) -> AudiusPage<Song>) =
         PagedList(viewModelScope, { it.id }, load)
@@ -131,13 +140,13 @@ class DiscoverViewModel(application: Application) : AndroidViewModel(application
         search = newSearch
     }
 
-    fun artistPage(id: String): ArtistPage = artistPage?.takeIf { it.id == id }
-        ?: ArtistPage(id, songList { Audius.artistSongs(id, it) }).also {
+    fun artistPage(id: String): AudiusArtistPage = artistPage?.takeIf { it.id == id }
+        ?: AudiusArtistPage(id, songList { Audius.artistSongs(id, it) }).also {
             artistPage?.songs?.cancel()
             artistPage = it
         }
 
-    fun loadArtist(page: ArtistPage) {
+    fun loadArtist(page: AudiusArtistPage) {
         if (page.artist != null) return
         viewModelScope.launch {
             try {

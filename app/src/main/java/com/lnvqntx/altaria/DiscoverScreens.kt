@@ -17,12 +17,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,14 +77,10 @@ private fun GenreChips(current: String?, onChoose: (String?) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(listOf(null) + Audius.Genres) { genre ->
-            FilterChip(
+            AppChip(
+                genre ?: stringResource(R.string.all_genres),
                 selected = genre == current,
                 onClick = { onChoose(genre) },
-                label = { Text(genre ?: stringResource(R.string.all_genres)) },
-                shape = CircleShape,
-                colors = FilterChipDefaults.filterChipColors(
-                    labelColor = MaterialTheme.colorScheme.onSurface,
-                ),
             )
         }
     }
@@ -148,7 +141,7 @@ private fun ArtistBubble(artist: AudiusArtist, onClick: () -> Unit) {
 }
 
 @Composable
-fun ArtistScreen(
+fun AudiusArtistScreen(
     discover: DiscoverViewModel,
     artistId: String,
     actions: SongActions,
@@ -156,29 +149,37 @@ fun ArtistScreen(
 ) {
     val page = remember(artistId) { discover.artistPage(artistId) }
     LaunchedEffect(page) { discover.loadArtist(page) }
-    Column(Modifier.fillMaxSize()) {
-        Header(page.artist?.name.orEmpty(), onBack = onBack)
+    val listState = rememberLazyListState()
+    val artist = page.artist
+    val songs = page.songs.items
+    val name = artist?.name.orEmpty()
+    DetailPage(
+        title = name,
+        tint = songs.firstOrNull()?.let { tintOf(it) } ?: LocalSky.current.glow,
+        listState = listState,
+        onBack = onBack,
+    ) {
         PagedSongs(
             songs = page.songs,
             actions = actions,
             emptyText = stringResource(R.string.no_artist_songs),
+            listState = listState,
             onRetry = { discover.loadArtist(page) },
         ) {
-            page.artist?.let { artist ->
+            if (artist != null) {
                 item {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ArtistPicture(artist, Modifier.size(128.dp))
-                        Text(
-                            text = "@${artist.handle}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    DetailHeader(
+                        listState,
+                        name,
+                        listOfNotNull(
+                            "@${artist.handle}",
+                            // Only known for certain once the last page is in.
+                            if (page.songs.isComplete && songs.isNotEmpty()) songsAndLength(songs) else null,
+                        ),
+                        onPlay = { actions.onPlayAll(songs, false) },
+                        onShuffle = { actions.onPlayAll(songs, true) },
+                        canPlay = songs.isNotEmpty(),
+                    ) { ArtistPicture(artist, it) }
                 }
             }
         }
@@ -191,10 +192,10 @@ private fun PagedSongs(
     songs: PagedList<Song>,
     actions: SongActions,
     emptyText: String,
+    listState: LazyListState = rememberLazyListState(),
     onRetry: () -> Unit = {},
     top: LazyListScope.() -> Unit,
 ) {
-    val listState = rememberLazyListState()
     LoadWhenNeeded(songs, listState)
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
         top()
@@ -216,6 +217,7 @@ private fun PagedSongs(
                         .fillMaxWidth()
                         .padding(32.dp),
                 )
+                songs.items.isEmpty() -> PlaceholderRows()
                 !songs.isComplete -> Box(
                     Modifier
                         .fillMaxWidth()
