@@ -152,6 +152,6 @@ Songs and covers come from servers in the Audius network. Nothing about the song
 
 ## Credits
 
-Streaming is made possible by [Audius](https://audius.co) and its [public API](https://docs.audius.org/api). Songs and covers from Audius belong to their artists.
+Streaming is made possible by [Audius](https://audius.co) and its [public API](https://docs.audius.co/api). Songs and covers from Audius belong to their artists.
 
 Altaria is a personal project. It isn't affiliated with, endorsed by or sponsored by Audius.

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -183,7 +184,7 @@ class ScreenshotTest : PhoneTest() {
             save("liked")
             compose.onNodeWithText("Artists").performClick()
             save("artists")
-            compose.onNodeWithText("The Paper Boats").performClick()
+            compose.onAllNodesWithText("The Paper Boats").onFirst().performClick()
             save("artist-page")
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithText("Albums").performClick()
