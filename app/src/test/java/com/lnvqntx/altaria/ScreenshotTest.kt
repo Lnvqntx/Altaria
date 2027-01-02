@@ -227,7 +227,6 @@ class ScreenshotTest : PhoneTest() {
             waitForDescription("Close full-screen player")
             save("player")
             compose.onNodeWithContentDescription("Sleep timer").performClick()
-            save("sleep")
             compose.onNodeWithText("End of song").performClick()
             SleepTimer.turnOff()
             compose.onNodeWithContentDescription("Lyrics").performClick()

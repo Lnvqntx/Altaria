@@ -43,16 +43,3 @@ jobs:
         with:
           name: screenshots
           path: app/build/screenshots
-      - if: always()
-        run: |
-          pip install -q pillow
-          python3 - <<'P'
-          import glob,base64,hashlib,io
-          from PIL import Image
-          for f in sorted(glob.glob('app/build/screenshots/*.jpg')):
-              b=io.BytesIO(); i=Image.open(f); i.resize((i.width//2*3//3,i.height//2)).save(b,'JPEG',quality=82); b=b.getvalue()
-              print('IMG',f); print('SHA',hashlib.md5(b).hexdigest())
-              h=base64.b32encode(b).decode()
-              for k in range(0,len(h),4000): print(h[k:k+4000])
-              print('END',flush=True)
-          P
