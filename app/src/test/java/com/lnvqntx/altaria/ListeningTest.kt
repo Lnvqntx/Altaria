@@ -50,7 +50,7 @@ class ListeningTest : PhoneTest() {
             }.takeIf { method.returnType != Void.TYPE }
         } as ExoPlayer
 
-        fun setPlaying(value: Boolean) {
+        fun switch(value: Boolean) {
             playing = value
             listeners.toList().forEach { it.onIsPlayingChanged(value) }
         }
@@ -76,12 +76,12 @@ class ListeningTest : PhoneTest() {
         pretend.listeners += RecordHistory(app, pretend.player, scope)
         val (first, second) = items(1, 2)
         pretend.moveTo(first, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
-        pretend.setPlaying(true)
+        pretend.switch(true)
         pass(20)
-        pretend.setPlaying(false)
+        pretend.switch(false)
         // A long pause is not listening.
         pass(300)
-        pretend.setPlaying(true)
+        pretend.switch(true)
         pass(15)
         Thread.sleep(5)
         pretend.moveTo(second, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
@@ -90,7 +90,7 @@ class ListeningTest : PhoneTest() {
         // The same song on repeat is a new listen.
         pretend.moveTo(second, Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
         pass(10)
-        pretend.setPlaying(false)
+        pretend.switch(false)
         settle()
         assertEquals(
             listOf(1L to 35L, 2L to 40L, 2L to 10L),
@@ -98,12 +98,12 @@ class ListeningTest : PhoneTest() {
         )
 
         // What was heard before clearing must not come back.
-        pretend.setPlaying(true)
+        pretend.switch(true)
         pass(40)
         settle()
         runBlocking { clearHistory(app) }
         pass(3)
-        pretend.setPlaying(false)
+        pretend.switch(false)
         settle()
         assertTrue(plays().all { it.listenedMs < 10_000 })
         scope.cancel()
