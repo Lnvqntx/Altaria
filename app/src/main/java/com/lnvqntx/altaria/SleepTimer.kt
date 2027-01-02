@@ -94,7 +94,7 @@ private suspend fun ExoPlayer.fadeOutWithSong() {
         while (!ended) {
             // Read every time, so it still works after skipping to another song.
             volume = if (duration == C.TIME_UNSET) 1f else sleepVolume(duration - currentPosition)
-            delay(FADE_STEP_MS)
+            delay(if (isPlaying) FADE_STEP_MS else WAIT_STEP_MS)
         }
         pause()
         SleepTimer.turnOff()

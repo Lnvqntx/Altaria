@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -130,11 +131,16 @@ fun DetailHeader(
                 .padding(top = 4.dp)
                 .size(artSize)
                 .graphicsLayer {
-                    val gone = listState.headerGone()
-                    scaleX = 1f - 0.45f * gone
-                    scaleY = scaleX
-                    alpha = 1f - 0.9f * gone
-                    translationY = gone * size.height * 0.45f
+                    // Shrinks by as much as is scrolled, so its top stays in view.
+                    val left = if (listState.firstVisibleItemIndex > 0) {
+                        0f
+                    } else {
+                        (1f - listState.firstVisibleItemScrollOffset / size.height).coerceIn(0f, 1f)
+                    }
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    scaleX = left
+                    scaleY = left
+                    alpha = (left * 2f).coerceAtMost(1f)
                 },
         )
         Spacer(Modifier.height(20.dp))
@@ -186,8 +192,11 @@ private fun ButtonLabel(icon: Int, text: String) {
 
 /** "12 songs · 48 min" */
 @Composable
-fun songsAndLength(songs: List<Song>): String =
+fun songsAndLength(songs: List<Song>): String = if (songs.isEmpty()) {
+    songCount(0)
+} else {
     "${songCount(songs.size)} · ${lengthText(songs.sumOf { it.durationMs })}"
+}
 
 @Composable
 fun lengthText(ms: Long): String {

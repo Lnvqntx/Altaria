@@ -43,6 +43,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,7 +126,17 @@ fun LibraryScreen(
                 AppIcon(R.drawable.ic_settings, stringResource(R.string.settings))
             }
         }
+        val chips = rememberLazyListState()
+        LaunchedEffect(section) {
+            // Brings one that is half off the screen into view.
+            val shown = chips.layoutInfo.visibleItemsInfo.find { it.index == section.ordinal }
+            val end = chips.layoutInfo.viewportEndOffset
+            if (shown == null || shown.offset < 0 || shown.offset + shown.size > end) {
+                chips.animateScrollToItem(section.ordinal)
+            }
+        }
         LazyRow(
+            state = chips,
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(bottom = 4.dp),
@@ -419,7 +430,7 @@ fun PlaylistPage(
                         playlist.name,
                         listOf(
                             stringResource(R.string.playlist),
-                            if (songs.isEmpty()) songCount(0) else songsAndLength(songs),
+                            songsAndLength(songs),
                         ),
                         onPlay = { actions.onPlayAll(songs, false) },
                         onShuffle = { actions.onPlayAll(songs, true) },

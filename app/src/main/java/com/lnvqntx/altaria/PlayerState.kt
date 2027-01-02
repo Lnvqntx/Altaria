@@ -193,7 +193,8 @@ class PlayerState(private val player: Player) {
     }
 
     fun seekTo(positionMs: Long) {
-        player.seekTo(positionMs)
+        // With the index, this also works for a restored song that was not played yet.
+        player.seekTo(player.currentMediaItemIndex, positionMs)
         refreshPosition()
     }
 }

@@ -37,11 +37,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -87,7 +87,11 @@ fun HomeScreen(
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         item {
-            Greeting(stringResource(greetingAt(hour)), onSettings = { onOpen(Page(PageKind.Settings)) })
+            Greeting(
+                stringResource(greetingAt(hour)),
+                isDay = hour in 5..16,
+                onSettings = { onOpen(Page(PageKind.Settings)) },
+            )
         }
         if (notice != null) item { notice() }
         val home = rows
@@ -135,7 +139,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Greeting(text: String, onSettings: () -> Unit) {
+private fun Greeting(text: String, isDay: Boolean, onSettings: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -151,31 +155,28 @@ private fun Greeting(text: String, onSettings: () -> Unit) {
                 .weight(1f)
                 .semantics { heading() },
         )
-        Moon(Modifier.size(44.dp))
+        SunOrMoon(isDay, Modifier.size(48.dp))
         IconButton(onClick = onSettings) {
             AppIcon(R.drawable.ic_settings, stringResource(R.string.settings))
         }
     }
 }
 
-/** A crescent with a soft glow. */
+/** The sun by day and a crescent moon by night, with a soft glow. */
 @Composable
-private fun Moon(modifier: Modifier) {
+private fun SunOrMoon(isDay: Boolean, modifier: Modifier) {
     val sky = LocalSky.current
-    Canvas(
-        modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
-    ) {
-        val radius = size.minDimension * 0.27f
-        drawCircle(
-            Brush.radialGradient(listOf(sky.glow.copy(alpha = 0.45f), Color.Transparent)),
-        )
-        drawCircle(sky.cloud, radius)
-        drawCircle(
-            Color.Black,
-            radius * 0.92f,
-            center + Offset(radius * 0.55f, -radius * 0.4f),
-            blendMode = BlendMode.DstOut,
-        )
+    Canvas(modifier) {
+        val radius = size.minDimension * 0.25f
+        drawCircle(Brush.radialGradient(listOf(sky.glow.copy(alpha = 0.5f), Color.Transparent)))
+        val disc = Path().apply { addOval(Rect(center, radius)) }
+        if (!isDay) {
+            val shadow = Path().apply {
+                addOval(Rect(center + Offset(radius * 0.55f, -radius * 0.4f), radius * 0.92f))
+            }
+            disc.op(disc, shadow, PathOperation.Difference)
+        }
+        drawPath(disc, sky.cloud)
     }
 }
 
