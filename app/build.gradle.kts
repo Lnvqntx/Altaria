@@ -13,9 +13,10 @@ android {
         applicationId = "com.lnvqntx.altaria"
         minSdk = 26
         targetSdk = 35
-        // CI passes its run number so every build counts as an update.
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.6.0"
+        // The workflows pass the minutes since 1970, so a later build always counts as an update,
+        // whichever workflow made it.
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 1
+        versionName = "1.0.0"
     }
 
     signingConfigs {
@@ -26,6 +27,13 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        release {
+            // The same key as every earlier build, so it installs over them. Not for app stores.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
